@@ -1,6 +1,7 @@
 // Animierte Wettersequenz: spielt die Vorhersage als kurzen «Film» auf einem Canvas ab.
 import { sunElevation, visualState, hasPrecip } from './ensemble.js';
 import { describeWeather, eventsOf, eventWindows, formatWindows } from './weather.js';
+import { paintWeatherIcon, primaryIcon } from './icons.js';
 
 const MS_PER_HOUR = 800; // Abspieltempo: so lange dauert eine Vorhersagestunde
 const INTRO = 0.06; // Anteil Titelbild am Anfang
@@ -248,7 +249,8 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
   const lit = (c) => {
     const night = mix(mix(c, [40, 56, 96], 0.55), [0, 0, 0], 0.3);
     const grey = (c[0] + c[1] + c[2]) / 3;
-    return mix(mix(night, c, L.day), [grey, grey, grey], L.gloom * 0.25);
+    const light = mix(mix(night, c, L.day), [grey, grey, grey], L.gloom * 0.25);
+    return mix(light, [219, 157, 108], L.dusk * L.day * (1 - L.gloom) * 0.2);
   };
   const snowy = (c, amount = 1) => mix(c, lit(SNOW), L.snow * amount);
 
@@ -263,7 +265,12 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
       const bot = Math.min(base - ht * 0.06, top + ((ht * 0.78) / tiers) * 1.75);
       const hw = half * (0.35 + (0.65 * (t + 1)) / tiers);
       g.fillStyle = body;
-      tri(x, top, x + hw, bot, x - hw, bot);
+      g.beginPath();
+      g.moveTo(x, top);
+      g.bezierCurveTo(x + hw * 0.16, top + (bot-top)*0.5, x + hw * 0.64, bot - ht*0.1, x + hw, bot);
+      g.quadraticCurveTo(x, bot - ht*0.07, x - hw, bot);
+      g.bezierCurveTo(x - hw * 0.64, bot - ht*0.1, x - hw * 0.16, top + (bot-top)*0.5, x, top);
+      g.fill();
       g.fillStyle = shade; // Schattenseite
       tri(x, top, x, bot, x - hw, bot);
       if (L.snow > 0.1) {
@@ -310,8 +317,9 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
   for (const [x, y, ht] of stand) conifer(x, y, ht, 3, forestBody, forestShade, trunk);
 
   // ---- Wiese ----
-  let grassTop = snowy(lit([100, 146, 88]));
-  let grassLow = snowy(lit([56, 98, 62]), 0.9);
+  const meadowColor = { spring: [113, 156, 104], summer: [101, 143, 91], autumn: [151, 143, 94], winter: [116, 136, 119] }[L.season];
+  let grassTop = snowy(lit(meadowColor));
+  let grassLow = snowy(lit(mix(meadowColor, [28, 69, 61], 0.5)), 0.9);
   ridgePath(ridges[2], nearBase, nearAmp);
   const meadow = g.createLinearGradient(0, nearBase - nearAmp, 0, h);
   meadow.addColorStop(0, rgb(grassTop));
@@ -361,6 +369,26 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
   }
   g.restore();
 
+  // Flacher Bach im Tal: Spiegelungen bleiben auf der Wasserfläche begrenzt.
+  const waterY = horizon + u * 15;
+  g.save();
+  g.beginPath();
+  g.moveTo(w * 0.17, waterY - u * 2);
+  g.bezierCurveTo(w * 0.5, waterY - u * 5, w * 0.2, waterY + u * 8, w * 0.43, h);
+  g.lineTo(w * 0.56, h);
+  g.bezierCurveTo(w * 0.29, waterY + u * 7, w * 0.57, waterY - u * 5, w * 0.17, waterY - u * 2);
+  const water = g.createLinearGradient(0, waterY, 0, h);
+  water.addColorStop(0, rgb(mix(lit([86, 131, 143]), L.low, 0.45)));
+  water.addColorStop(1, rgb(lit([49, 100, 116])));
+  g.fillStyle = water; g.fill(); g.clip();
+  g.strokeStyle = rgb(L.low, 0.4); g.lineWidth = Math.max(1, u * 0.16);
+  for (let i = 0; i < 38; i++) {
+    const y = waterY + R[i + 350] * (h - waterY);
+    const x = w * (0.2 + R[i + 390] * 0.4);
+    g.beginPath(); g.moveTo(x,y); g.lineTo(x + u * (2 + R[i + 410] * 12),y); g.stroke();
+  }
+  g.restore();
+
   // ---- Dorf ----
   const vu = u * Math.min(1.4, Math.max(1, w / (u * 100))); // auf breiten Bildschirmen grösser
   const lights = clamp01(1 - L.day / 0.45); // wie stark die Fenster leuchten
@@ -378,6 +406,9 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
       const rh = ww * 0.42;
       const wallC = lit(WALLS[wall]);
       const roofC = snowy(lit(ROOFS[roof]), 0.95);
+      // Bodenschatten verankern die Häuser im Gelände.
+      g.fillStyle = rgb([10, 30, 33], 0.12 + L.day * 0.1);
+      g.beginPath(); g.ellipse(x + ww * 0.12, y, ww * 0.7, k * 0.55, -0.12, 0, Math.PI * 2); g.fill();
       // Kamin (hinter dem Dach)
       const cx = x + ww * 0.24;
       g.fillStyle = rgb(mix(wallC, [0, 0, 0], 0.35));
@@ -393,6 +424,10 @@ function paintGround(g, w, h, u, horizon, ridges, L) {
       tri(x - ww * 0.6, y - wh + k * 0.1, x, y - wh - rh, x + ww * 0.6, y - wh + k * 0.1);
       g.fillStyle = rgb([0, 0, 0], 0.18);
       tri(x - ww * 0.6, y - wh + k * 0.1, x, y - wh - rh, x, y - wh + k * 0.1);
+      // Schmale Lichtkante am Dach statt harter, flacher Dreiecke.
+      g.strokeStyle = rgb(L.snow > 0.1 || L.frost > 0.1 ? SNOW : [255, 215, 163], 0.3 + Math.max(L.snow,L.frost) * 0.4);
+      g.lineWidth = Math.max(1, k * 0.15);
+      g.beginPath(); g.moveTo(x, y - wh - rh); g.lineTo(x + ww * 0.6, y - wh + k * 0.1); g.stroke();
       // Tür
       g.fillStyle = rgb(lit([92, 62, 44]));
       g.fillRect(x - ww * 0.42, y - wh * 0.5, ww * 0.14, wh * 0.5);
@@ -512,6 +547,7 @@ export class Scene {
     this.clock = 0;
     this.drift = 0;
     this.speed = 1; // Abspieltempo (0.5 bis 4)
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.groundKey = '';
     this.tick = this.tick.bind(this);
     this.ridges = [
@@ -542,9 +578,10 @@ export class Scene {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const { width, height } = this.canvas.getBoundingClientRect();
     if (!width || !height) return;
+    // Maximal 1.6 Mio. Pixel: Retina-Schärfe, ohne auf Tablets riesige Layer zu malen.
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(1600000 / (width * height)));
     const cw = Math.round(width * dpr);
     const ch = Math.round(height * dpr);
     // nur bei echter Grössenänderung neu aufbauen (das Setzen leert die Zeichenfläche)
@@ -559,7 +596,8 @@ export class Scene {
     this.data = { ...forecast, place, summary: summarize(forecast.hours) };
     this.dataVersion += 1;
     this.progress = 0;
-    this.play();
+    if (this.reducedMotion) { this.pause(); this.seek(INTRO); }
+    else this.play();
   }
 
   play() {
@@ -706,11 +744,11 @@ export class Scene {
     const clock = this.clock;
 
     // ---------- Himmel ----------
-    let zenith = mix([14, 22, 52], [38, 104, 190], day);
-    let middle = mix([24, 36, 76], [112, 170, 226], day);
-    let low = mix([44, 60, 106], [190, 218, 240], day);
-    low = mix(low, [250, 166, 98], dusk * 0.75);
-    middle = mix(middle, [212, 142, 132], dusk * 0.35);
+    let zenith = mix([13, 25, 48], [45, 117, 160], day);
+    let middle = mix([33, 47, 77], [133, 190, 210], day);
+    let low = mix([66, 77, 106], [216, 232, 225], day);
+    low = mix(low, [255, 183, 120], dusk * 0.85);
+    middle = mix(middle, [199, 154, 170], dusk * 0.48);
     const greyHi = mix([44, 50, 66], [108, 118, 132], day);
     const greyLo = mix([66, 74, 94], [178, 186, 196], day);
     zenith = mix(zenith, greyHi, gloom);
@@ -728,7 +766,7 @@ export class Scene {
     if (starAlpha > 0.05) {
       for (let i = 0; i < 110; i++) {
         const tw = 0.55 + 0.45 * Math.sin(clock / (400 + R[i + 30] * 600) + i);
-        const size = u * (0.18 + R[i + 150] * 0.42);
+        const size = u * (0.06 + R[i + 150] * 0.16);
         ctx.fillStyle = `rgba(255,${240 + R[i] * 15},${220 + R[i + 60] * 35},${starAlpha * tw * (0.4 + R[i + 90] * 0.6)})`;
         ctx.beginPath();
         ctx.arc(R[i] * w, R[i + 100] * horizon * 0.92, size, 0, Math.PI * 2);
@@ -851,16 +889,47 @@ export class Scene {
     // nahe Wolken: gross und schneller
     cloudField(cover, 1, span * 2.1, -horizon * 0.08, horizon * 0.84, this.drift * 0.0045 * u);
 
+    // Helle Quellwolken ergänzen das feinere Wolkenfeld bei aufgelockertem Himmel.
+    // Die Silhouette wird pro Lichtstufe einmal aufgebaut, dann nur verschoben.
+    if (cover > 0.08 && cover < 0.85) {
+      if (this.cumulusKey !== tintKey) {
+        this.cumulusKey = tintKey;
+        this.cumulus ??= newCanvas(256,128);
+        const cg = this.cumulus.getContext('2d');
+        cg.clearRect(0,0,256,128);
+        const light = mix(mix([115,134,159],[253,250,237],day),[255,208,164],dusk*0.4);
+        const shade = mix([57,76,104],[157,185,201],day);
+        const color = cg.createLinearGradient(0,24,0,112);
+        color.addColorStop(0,rgb(light)); color.addColorStop(1,rgb(shade));
+        cg.fillStyle = color; cg.beginPath();
+        cg.moveTo(28,105);
+        cg.bezierCurveTo(0,102,10,66,39,67);
+        cg.bezierCurveTo(31,35,61,26,83,46);
+        cg.bezierCurveTo(85,0,145,4,153,48);
+        cg.bezierCurveTo(174,29,202,46,202,68);
+        cg.bezierCurveTo(239,59,257,105,222,108);
+        cg.bezierCurveTo(160,116,81,116,28,105); cg.fill();
+      }
+      ctx.globalAlpha = clamp01(cover * 2) * (1 - clamp01((cover - 0.65) / 0.2)) * 0.78;
+      for (let i=0;i<5;i++) {
+        const size = u * (21 + R[i+21] * 18);
+        const span = w + size * 2;
+        const x = ((R[i+40]*span + this.drift*u*0.002) % span) - size;
+        ctx.drawImage(this.cumulus,x,horizon*(0.12+R[i+70]*0.5),size,size*0.5);
+      }
+      ctx.globalAlpha = 1;
+    }
+
     // Gewitter: Blitz im Himmel (die Berge verdecken sein unteres Ende)
     let flash = 0;
-    if (s.thunder > 0.3) {
+    if (s.thunder > 0.3 && !this.reducedMotion) {
       if (!this.thunderActive) this.thunderSince = clock;
       const elapsed = clock - this.thunderSince;
-      const period = 2400;
+      const period = 3600;
       const idx = Math.floor(elapsed / period);
       const since = elapsed - idx * period;
       if (since >= 0 && since < 460) {
-        flash = since < 80 || (since > 150 && since < 240) ? 1 : 0.35 * (1 - since / 460);
+        flash = Math.sin(Math.PI * since / 460) * 0.65;
         if (since < 240) {
           let x = w * (0.15 + R[(idx * 29) % 600] * 0.7);
           ctx.strokeStyle = 'rgba(245,248,255,0.95)';
@@ -935,6 +1004,7 @@ export class Scene {
       snow: Math.round(snowGround * 5) / 5,
       wet: Math.round(wetAmt * 3) / 3,
       sheen: Math.round(clamp01(s.rain / 3) * 3) / 3,
+      frost: Math.round(s.frost * 3) / 3,
       season,
     };
     const groundKey = `${w}x${h}|${Object.values(light).join('|')}`;
@@ -954,12 +1024,14 @@ export class Scene {
       sheen.addColorStop(1, `rgba(190,225,250,${alpha})`);
       ctx.fillStyle = sheen;
       ctx.fillRect(0, horizon, w, h - horizon);
-      ctx.strokeStyle = `rgba(215,240,255,${s.ice * 0.6})`;
+      ctx.strokeStyle = `rgba(215,240,255,${Math.max(s.ice * 0.5,s.frost * 0.3)})`;
       ctx.lineWidth = Math.max(1, u * 0.2);
       for (let i = 0; i < 18; i++) {
         const x = R[i + 110] * w;
         const y = horizon + (h - horizon) * (0.3 + R[i + 145] * 0.55);
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + u * (1 + R[i] * 4), y - u * 0.4); ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(x, y, u * (1 + R[i] * 4), u * 0.24, -0.08, 0, Math.PI * 1.5);
+        ctx.stroke();
       }
     }
 
@@ -986,7 +1058,7 @@ export class Scene {
     if (s.rain > 0.03) {
       const power = 0.25 + clamp01(s.rain / 3) * 0.75;
       const tone = mix([150, 170, 205], [214, 228, 246], day);
-      [[150, 2.2, 0.22, 0.25, 0.9], [90, 3.8, 0.32, 0.36, 1.25], [40, 6.5, 0.5, 0.5, 1.7]].forEach(
+      [[130, 1.8, 0.13, 0.2, 0.7], [80, 3.2, 0.19, 0.35, 1], [32, 5.6, 0.28, 0.48, 1.35]].forEach(
         ([count, len, width, alpha, speed], layer) => {
           ctx.strokeStyle = rgb(tone, alpha);
           ctx.lineWidth = Math.max(1, u * width);
@@ -994,8 +1066,8 @@ export class Scene {
           const n = Math.round(count * power);
           for (let i = 0; i < n; i++) {
             const k = (i * 7 + layer * 131) % 600;
-            const x = R[k] * w * 1.15;
             const y = ((R[(k + 211) % 600] + t * speed * (0.9 + R[(k + 97) % 600] * 0.2)) % 1) * (h + u * 8) - u * 4;
+            const x = ((R[k]*w*1.2 - y*(0.12+blow*0.75) - this.drift*u*0.006) % (w*1.2) + w*1.2) % (w*1.2);
             ctx.moveTo(x, y);
             ctx.lineTo(x - u * len * (0.12 + blow * 0.75), y + u * len);
           }
@@ -1013,12 +1085,19 @@ export class Scene {
         ctx.beginPath();
         ctx.ellipse(x, y, u * (0.4 + phase * 1.8), u * (0.15 + phase * 0.5), 0, 0, Math.PI * 2);
         ctx.stroke();
+        if (phase < 0.55) {
+          const lift = Math.sin(phase / 0.55 * Math.PI) * u * 0.7;
+          ctx.beginPath();
+          ctx.moveTo(x-u*phase,y-lift); ctx.lineTo(x-u*phase-u*0.25,y-lift-u*0.3);
+          ctx.moveTo(x+u*phase,y-lift); ctx.lineTo(x+u*phase+u*0.25,y-lift-u*0.3);
+          ctx.stroke();
+        }
       }
       ctx.globalAlpha = 1;
     }
     if (s.snow > 0.03) {
       const power = 0.3 + clamp01(s.snow / 2) * 0.7;
-      [[140, 0.35, 0.5, 0.06], [80, 0.6, 0.7, 0.09], [36, 1.05, 0.9, 0.13]].forEach(([count, size, alpha, speed], layer) => {
+      [[125, 0.25, 0.45, 0.045], [75, 0.45, 0.7, 0.07], [26, 0.85, 0.85, 0.1]].forEach(([count, size, alpha, speed], layer) => {
         ctx.fillStyle = `rgba(255,255,255,${alpha})`;
         const n = Math.round(count * power);
         for (let i = 0; i < n; i++) {
@@ -1029,6 +1108,18 @@ export class Scene {
           ctx.beginPath();
           ctx.arc(x, y, u * size * (0.7 + R[(k + 50) % 600] * 0.6), 0, Math.PI * 2);
           ctx.fill();
+          if (layer === 2 && i % 3 === 0) {
+            ctx.strokeStyle = `rgba(243,251,255,${alpha * 0.75})`;
+            ctx.lineWidth = Math.max(0.6,u*0.12);
+            const r = u * size * 1.7;
+            ctx.beginPath();
+            for(let arm=0;arm<3;arm++) {
+              const a = t * 0.35 + i + arm * Math.PI / 3;
+              ctx.moveTo(x-Math.cos(a)*r,y-Math.sin(a)*r);
+              ctx.lineTo(x+Math.cos(a)*r,y+Math.sin(a)*r);
+            }
+            ctx.stroke();
+          }
         }
       });
     }
@@ -1093,7 +1184,7 @@ export class Scene {
 
     // Wetterleuchten: der Blitz erhellt kurz die ganze Szene
     if (flash > 0) {
-      ctx.fillStyle = `rgba(214,226,255,${0.3 * flash})`;
+      ctx.fillStyle = `rgba(214,226,255,${0.16 * flash})`;
       ctx.fillRect(0, 0, w, h);
     }
 
@@ -1141,6 +1232,7 @@ export class Scene {
         ? 'Wind: keine Angabe'
         : `Wind ${Math.round(hr.wind)} km/h` + (hr.gust === null || hr.gust === undefined ? '' : ` · Böen ${Math.round(hr.gust)} km/h`),
       `Konfidenz ${hr.confLabel} · ${hr.n} Quellen`,
+      primaryIcon(hr, sunElevation(hr.ms, place.lat, place.lon) < 0),
     ];
     const textKey = `${w}x${h}|${lines.join('|')}`;
     if (this.textKey !== textKey) {
@@ -1180,7 +1272,7 @@ export class Scene {
         weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
       });
       ctx.fillText(date, w / 2, h * 0.42 + u * 8, w - pad * 2);
-      ctx.fillStyle = '#ffb347';
+      ctx.fillStyle = '#f2c27c';
       ctx.fillText(`Die nächsten ${hours.length} Stunden · ${sourceCount ?? '–'} Quellen`, w / 2, h * 0.42 + u * 15, w - pad * 2);
       ctx.globalAlpha = 1;
     }
@@ -1201,11 +1293,11 @@ export class Scene {
       const bx = (w - bw) / 2;
       const by = Math.max(pad, (h - bh) / 2);
       ctx.globalAlpha = outro;
-      ctx.fillStyle = 'rgba(10,16,30,0.98)';
+      ctx.fillStyle = 'rgba(9,28,41,0.97)';
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, u * 4);
       ctx.fill();
-      ctx.fillStyle = '#ffb347';
+      ctx.fillStyle = '#f2c27c';
       ctx.textAlign = 'left';
       ctx.font = `700 ${u * 5.4}px system-ui, sans-serif`;
       ctx.fillText('Zusammenfassung', bx + u * 6, by + u * 10);
@@ -1265,7 +1357,7 @@ export class Scene {
     const y0 = y1 - Math.min(h * 0.16, u * 22);
     const xs = (i) => (hrs.length > 1 ? lerp(x0, x1, i / (hrs.length - 1)) : (x0 + x1) / 2);
     const step = hrs.length > 1 ? (x1 - x0) / (hrs.length - 1) : 0;
-    ctx.fillStyle = 'rgba(8,14,28,0.55)';
+    ctx.fillStyle = 'rgba(8,25,39,0.84)';
     ctx.beginPath();
     ctx.roundRect(x0 - u * 3, y0 - u * 7, x1 - x0 + u * 6, y1 - y0 + u * 16, u * 3);
     ctx.fill();
@@ -1289,7 +1381,8 @@ export class Scene {
       if (!hasPrecip(x)) return;
       const bh = clamp01(x.precip / 4) * (y1 - y0) * 0.9 + u;
       ctx.fillStyle = `rgba(110,180,255,${0.35 + 0.5 * clamp01(x.prob)})`;
-      ctx.fillRect(xs(i) - barW / 2, y1 - bh, barW, bh);
+      const left = Math.max(x0, xs(i) - barW / 2);
+      ctx.fillRect(left, y1 - bh, Math.min(x1, xs(i) + barW / 2) - left, bh);
     });
 
     // Streuung der Quellen (kälteste bis wärmste)
@@ -1299,7 +1392,7 @@ export class Scene {
     for (let i = hrs.length - 1; i >= 0; i--) ctx.lineTo(xs(i), ys(hrs[i].tMin ?? hrs[i].temp));
     ctx.fill();
 
-    ctx.strokeStyle = '#ffb347';
+    ctx.strokeStyle = '#f2c27c';
     ctx.lineWidth = Math.max(2, u * 0.7);
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -1344,7 +1437,7 @@ export class Scene {
 
 // Zeichnet die Textzeilen. Ziffern bekommen alle dieselbe Breite, damit der Text
 // daneben nicht hin- und herrückt, wenn sich eine Zahl ändert.
-function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf]) {
+function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf, icon]) {
   const row = (text, x, y, { right = false, max = Infinity, fixed = true } = {}) => {
     const cell = Math.max(...'0123456789'.split('').map((d) => g.measureText(d).width));
     const parts = (fixed ? text.split(/(\d)/).filter(Boolean) : [text]).map((t) => ({ t, wd: /^\d$/.test(t) ? cell : g.measureText(t).width }));
@@ -1362,29 +1455,53 @@ function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf]) {
     g.restore();
   };
   g.textBaseline = 'alphabetic';
-  g.shadowColor = 'rgba(0,0,0,0.5)';
-  g.shadowBlur = u * 1.8;
+  const box = (x, y, width, height, radius, fill, stroke = 'rgba(225,240,248,0.16)') => {
+    g.fillStyle = fill; g.strokeStyle = stroke; g.lineWidth = Math.max(1, u * 0.18);
+    g.beginPath(); g.roundRect(x,y,width,height,radius); g.fill(); g.stroke();
+  };
+  const usable = w - pad * 2;
+  const wide = w / u > 115;
+  // Ruhiger Verlauf statt Textschatten über dem gesamten Landschaftsbild.
+  const panel = g.createLinearGradient(0,0,0,pad + u * 43);
+  panel.addColorStop(0,'rgba(8,25,39,0.74)');
+  panel.addColorStop(0.8,'rgba(8,25,39,0.4)');
+  panel.addColorStop(1,'rgba(8,25,39,0)');
+  g.fillStyle = panel; g.fillRect(0,0,w,pad + u * 43);
+  g.fillStyle = '#d7e7ed';
+  g.font = `600 ${u * 3.8}px system-ui, sans-serif`;
+  row(place, pad, pad + u * 3, { max: usable - u * 29 });
+  g.font = `600 ${u * 3.8}px system-ui, sans-serif`;
+  row(time, w - pad, pad + u * 3, { right: true });
   g.fillStyle = '#fff';
-  g.font = `600 ${u * 5.2}px system-ui, sans-serif`;
-  row(place, pad, pad + u * 4, { max: w - pad * 2 - u * 34 });
-  g.font = `700 ${u * 6.4}px system-ui, sans-serif`;
-  row(time, w - pad, pad + u * 5, { right: true });
-  g.font = `800 ${u * 22}px system-ui, sans-serif`;
-  row(temp, pad, pad + u * 29, { fixed: false }); // steht allein, darf natürlich gesetzt sein
-  g.font = `600 ${u * 6}px system-ui, sans-serif`;
-  row(kind[0], pad, pad + u * 37.5, { max: w - pad * 2 });
-  let extra = 0;
-  g.font = `600 ${u * 3.7}px system-ui, sans-serif`;
-  g.fillStyle = '#ffcf83';
+  g.font = `500 ${u * 19}px system-ui, sans-serif`;
+  row(temp, pad - u * 0.8, pad + u * 22, { fixed: false });
+  paintWeatherIcon(g, icon, wide ? pad + u * 34 : w - pad - u * 17, pad + u * 7, u * 16);
+  g.font = `600 ${u * 4.7}px system-ui, sans-serif`;
+  row(kind[0], pad, pad + u * 30, { max: wide ? w * 0.5 - pad : usable });
+  let y = pad + u * 34;
+  // Zusätzliche Ereignisse umbrechen, ohne Text zu übermalen oder abzuschneiden.
+  let x = pad;
+  g.font = `600 ${u * 3.2}px system-ui, sans-serif`;
   for (const label of kind.slice(1)) {
-    extra += 4.8;
-    row(label, pad, pad + u * (37.5 + extra), { max: w - pad * 2 });
+    const width = Math.min(usable, g.measureText(label).width + u * 4);
+    if (x > pad && x + width > w - pad) { x = pad; y += u * 6.5; }
+    box(x,y,width,u * 5.4,u * 2.7,'rgba(17,40,55,0.88)');
+    g.fillStyle = /Frost|Glatteis|Gefrier/.test(label) ? '#bcecf5' : '#f7cf92';
+    row(label,x + u * 2,y + u * 3.7,{max:width-u*4,fixed:false});
+    x += width + u;
   }
-  g.fillStyle = '#fff';
-  g.font = `500 ${u * 4.2}px system-ui, sans-serif`;
-  row(rain, pad, pad + u * (44 + extra), { max: w - pad * 2 });
-  row(wind, pad, pad + u * (49.5 + extra), { max: w - pad * 2 });
-  row(conf, pad, pad + u * (55 + extra), { max: w - pad * 2 });
+  if (kind.length > 1) y += u * 7;
+  const mx = wide ? w * 0.55 : pad;
+  const my = wide ? pad + u * 10 : y;
+  const mw = w - pad - mx;
+  box(mx,my,mw,u * 17.5,u * 2.8,'rgba(10,29,43,0.8)');
+  g.fillStyle = '#e2edf1';
+  g.font = `500 ${u * 3.2}px system-ui, sans-serif`;
+  row(rain.replace('Niederschlagsrisiko', 'Risiko'),mx + u * 3,my + u * 4.6,{max:mw-u*6});
+  row(wind,mx + u * 3,my + u * 9.6,{max:mw-u*6});
+  g.fillStyle = '#b5cedb';
+  row(conf,mx + u * 3,my + u * 14.6,{max:mw-u*6});
+
 }
 
 // Kennzahlen für die Zusammenfassung am Schluss

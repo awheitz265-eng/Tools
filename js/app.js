@@ -1,7 +1,8 @@
-import { KIND, describeWeather } from './weather.js';
+import { describeWeather } from './weather.js';
+import { weatherIcon, primaryIcon } from './icons.js';
 import { SOURCES, fetchAll, fetchTruth, searchPlaces } from './sources.js';
 import { emptyStore, resolveKey, pendingCount, recordForecasts, evaluate, prune, learnedWeights, report, MIN_HOURS, FULL_HOURS } from './verify.js';
-import { buildForecast, dailySummary, warnings } from './ensemble.js';
+import { buildForecast, dailySummary, warnings, sunElevation } from './ensemble.js';
 import { Scene } from './scene.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,7 +10,7 @@ const H = 3600e3;
 const STORE_KEY = 'wetter.letzterStand';
 const VERIFY_KEY = 'wetter.auswertung';
 const SPEED_KEY = 'wetter.tempo';
-const VERSION = '30.11.2026-1'; // steht unten auf der Seite, um den geladenen Stand zu erkennen
+const VERSION = '30.11.2026-2'; // steht unten auf der Seite, um den geladenen Stand zu erkennen
 const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 
 
@@ -56,7 +57,9 @@ function render(place, forecast, sources, loadedAt, stale) {
   noteBox.replaceChildren();
   for (const n of notes) {
     const item = el('li', undefined, n.level);
-    item.append(el('span', n.icon, 'icon'), el('strong', n.title), el('span', ` ${dayTime(n.from)} bis ${dayTime(n.to)}`, 'when'));
+    const icon = weatherIcon(n.icon);
+    icon.classList.add('icon');
+    item.append(icon, el('strong', n.title), el('span', ` ${dayTime(n.from)} bis ${dayTime(n.to)}`, 'when'));
     noteBox.append(item);
   }
   $('warnings-note').hidden = notes.length === 0;
@@ -65,14 +68,16 @@ function render(place, forecast, sources, loadedAt, stale) {
   const dayBox = $('days');
   dayBox.replaceChildren();
   for (const d of dailySummary(forecast.hours, off)) {
-    const [icon] = KIND[d.kind] ?? KIND.cloudy;
     const card = el('div', undefined, 'day-card');
+    card.dataset.weather = d.kind;
+    const iconBox = el('div', undefined, 'day-icon');
+    iconBox.append(weatherIcon(primaryIcon(d)));
     const date = local(d.from).toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
     const part = d.hours >= 24 ? '' : ` · ${hh(d.from)} bis ${hh(d.to)}`;
     card.append(
       el('div', date, 'day-name'),
       el('div', part ? part.slice(3) : 'ganzer Tag', 'day-part'),
-      el('div', icon, 'day-icon'),
+      iconBox,
       el('div', describeWeather(d).map((x) => x.text).join(' · '), 'day-kind'),
       el('div', `${Math.round(d.lo)}° bis ${Math.round(d.hi)}°`, 'day-temp'),
       el('div', !d.precipKnown ? 'Niederschlagsmenge lückenhaft' : d.wetHours ? `${d.precip.toFixed(1)} mm in ${d.wetHours} Std.` : 'trocken', 'day-line'),
@@ -97,7 +102,13 @@ function render(place, forecast, sources, loadedAt, stale) {
     }
     const labels = describeWeather(h);
     const weather = el('td', undefined, 'kind');
-    for (const label of labels) weather.append(el('span', `${label.icon} ${label.text}`, 'event-label'));
+    const isNight = sunElevation(h.ms, place.lat, place.lon) < 0;
+    for (const [i, label] of labels.entries()) {
+      const item = el('span', undefined, 'event-label');
+      const kind = i === 0 ? primaryIcon(h, isNight) : label.icon;
+      item.append(weatherIcon(kind), el('span', label.text));
+      weather.append(item);
+    }
     if (h.phaseConflict) weather.append(el('small', 'Quellen widersprechen sich zur Niederschlagsart', 'event-detail'));
     if (h.snowCm !== null && h.snowCm !== undefined && ['snow', 'sleet'].includes(h.precipType)) {
       weather.append(el('small', `${h.snowCm.toFixed(1)} cm Neuschnee · ${h.snowSources} Quellen`, 'event-detail'));

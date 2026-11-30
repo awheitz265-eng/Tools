@@ -1,5 +1,25 @@
 # Wetterereignisse – Stand 30.11.2026
 
+## Grafische Überarbeitung – Version 30.11.2026-2
+
+Die symbolische Landschaft erhält einen Bach mit Reflexen, weichere Baumkonturen,
+Hausschatten, Dachlicht und jahreszeitliche Wiesenfarben. Himmel, Quellwolken und
+Dämmerungsfarben sind überarbeitet; Schnee, Windregen, Spritzer und Eisreflexe sind
+feiner abgestuft. Blitze erhellen die Szene seltener und schwächer.
+
+Ein gemeinsamer Vektorsatz zeichnet Symbole in Animation, Tageskarten, Hinweisen
+und Tabelle. Klare Nachtstunden bekommen ein Mondsymbol. Messwerte stehen auf
+ruhigen Flächen, bei breiten Ansichten neben der Temperatur. Die Canvas-Auflösung
+ist auf ungefähr 1.6 Millionen Pixel begrenzt; statische Landschaften und Symbole
+werden weiterverwendet. Bei «Bewegung reduzieren» startet die Animation pausiert
+und zeichnet keine Blitze. Abspielen bleibt bewusst möglich.
+
+Geprüft: Oberfläche mit acht Wetterfällen bei 390×844, 768×900 und 1024×1366,
+keine JavaScript-Fehler und kein Überlaufen der Seite. Zusätzlich wurden Sonne,
+Wolken, Dämmerung, Nacht, Schnee, Eisregen, Hagelgewitter und Nebel bei doppelter
+Pixeldichte gerendert; Screenshots wurden stichprobenweise visuell geprüft.
+Diese Prüfungen sind keine FPS-Messung auf einem echten Fold 7 oder iPad.
+
 Niederschlagsart und Begleitereignisse werden getrennt verarbeitet. Die gemeinsame
 Beschreibung in `js/weather.js` wird von Stundentabelle, Tageskarten und Animation
 verwendet. Die Schlussübersicht enthält auch kurze Schnee-, Eis- und Frostphasen.

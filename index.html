@@ -13,7 +13,8 @@
 </head>
 <body>
   <header>
-    <h1>Wetterkonsens</h1>
+    <p class="eyebrow">DEIN WETTER. MEHRERE PERSPEKTIVEN.</p>
+    <h1>Wetterkonsens<span class="brand-dot" aria-hidden="true"></span></h1>
     <form id="search" role="search">
       <input id="query" type="search" placeholder="Ort eingeben, z.B. Luzern" autocomplete="off" enterkeyhint="search" aria-label="Ort">
       <button type="submit">Suchen</button>
@@ -32,10 +33,11 @@
 
     <div id="days" class="days" aria-label="Tagesübersicht"></div>
 
+    <div class="scene-heading"><h3>Dein Wetter im Verlauf</h3><span>Animierte Vorhersage</span></div>
     <div class="stage">
       <canvas id="scene" aria-label="Animierte Wettervorhersage"></canvas>
     </div>
-    <p class="meta">Symbolische Wetterszene; die weisse Landschaft zeigt keine gemessene Schneedecke. Glatteis ist ein Risikohinweis, keine bestätigte Strassenvereisung.</p>
+    <p class="meta scene-note">Symbolische Landschaft; keine gemessene Schneedecke. Glatteis bleibt ein Risikohinweis.</p>
     <div class="controls">
       <button type="button" id="play">Pause</button>
       <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Zeitpunkt">
