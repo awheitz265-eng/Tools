@@ -35,6 +35,7 @@
     <div class="stage">
       <canvas id="scene" aria-label="Animierte Wettervorhersage"></canvas>
     </div>
+    <p class="meta">Symbolische Wetterszene; die weisse Landschaft zeigt keine gemessene Schneedecke. Glatteis ist ein Risikohinweis, keine bestätigte Strassenvereisung.</p>
     <div class="controls">
       <button type="button" id="play">Pause</button>
       <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Zeitpunkt">
@@ -50,11 +51,11 @@
     </div>
 
     <h3>Stunde für Stunde</h3>
-    <p class="meta">mm: Niederschlag pro Stunde. Wind und Böen in km/h.</p>
+    <p class="meta">Zeit: Niederschlagsintervall; Temperatur und Wind zum Intervallende. mm: Wasseräquivalent des Niederschlags. cm: Neuschnee, soweit verfügbar. Wind und Böen in km/h.</p>
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Zeit</th><th>Wetter</th><th class="num">Temp.</th><th class="num wide-only">Spanne</th><th class="num">mm</th><th class="num">Risiko</th><th class="num">Wind/Böen</th><th>Konf.</th></tr>
+          <tr><th>Zeit</th><th>Wetter</th><th class="num">Temp.</th><th class="num wide-only">Spanne</th><th class="num">mm</th><th class="num">Niederschlags-<br>risiko</th><th class="num">Wind/Böen</th><th>Konf.</th></tr>
         </thead>
         <tbody id="hours"></tbody>
       </table>
@@ -64,7 +65,9 @@
       <summary>Quellen und Methode</summary>
       <ul id="sources" class="sources"></ul>
       <p>Temperatur, Niederschlagsmenge und Bewölkung sind der gewichtete Median aller Quellen. Das Niederschlagsrisiko ist der gewichtete Anteil der Quellen mit Niederschlag, gemittelt mit deren eigenen Wahrscheinlichkeiten. Die Konfidenz ist eine Faustregel: Sie sinkt, je weiter die Quellen auseinanderliegen.</p>
-      <p>Wind und Böen sind der gewichtete Median der Quellen, die dazu Angaben liefern. Die Regionalmodelle (MeteoSchweiz, GeoSphere Austria, ItaliaMeteo, CHMI, KNMI, DMI) decken je nur einen Teil Europas ab; wo sie nichts liefern, steht ein Strich. Gewitter wird angezeigt, sobald Quellen mit zusammen mindestens 30 % des Gewichts eines melden, weil Gewitter örtlich und schwer vorherzusagen sind. Nebel wird angezeigt, wenn die Mehrheit ihn meldet.</p>
+      <p>Wind und Böen sind der gewichtete Median der Quellen, die dazu Angaben liefern. Die Regionalmodelle (MeteoSchweiz, GeoSphere Austria, ItaliaMeteo, CHMI, KNMI, DMI) decken je nur einen Teil Europas ab; wo sie nichts liefern, steht ein Strich. Gewitter, Hagel und gefrierender Regen werden ab 30 % des Gewichts der Quellen mit entsprechenden Angaben als mögliche Ereignisse angezeigt. Nebel ab 50 %. Diese Schwellen sind Faustregeln, keine Ereigniswahrscheinlichkeiten. Fehlende Angaben zählen nicht als Verneinung; im Titel einer Wetterzelle stehen die jeweiligen Quellenzahlen.</p>
+      <p>Niederschlagsarten stammen vorrangig aus Wettercodes und gemeldeten Regen-/Schneemengen. Widersprechen sich die Quellen gleich stark, bleibt die Art unklar. Nur ohne Angaben zur Art wird aus Temperatur und Niederschlag geschätzt und dies gekennzeichnet. Die Schneeangabe ist die modellierte Neuschneemenge, nicht die liegende Schneehöhe. Zusatzfelder sind nicht bei jeder Quelle verfügbar.</p>
+      <p>Glatteis möglich: gemeldeter gefrierender Niederschlag oder Frost zusammen mit vorhergesagtem Regen/Schneeregen innerhalb der letzten drei Stunden. Diese einfache Heuristik kennt weder Strassentemperatur noch tatsächliche Restnässe. Ein fehlender Hinweis bedeutet keine Entwarnung. Die Konfidenz bewertet weiterhin Temperatur und Nass/Trocken, nicht die Zuverlässigkeit einzelner Ereignisse.</p>
       <p>Ausgangsgewichte: nachbearbeitete Punktvorhersage (MOSMIX) und ECMWF höher, GFS tiefer. MET Norway liefert ausserhalb Nordeuropas ECMWF-Daten und zählt deshalb nur als Teil der ECMWF-Stimme. Diese Werte sind eine Einschätzung und werden nach und nach durch die eigene Auswertung ersetzt.</p>
 
       <h3>Trefferquote der Quellen</h3>

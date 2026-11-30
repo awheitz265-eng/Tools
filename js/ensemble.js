@@ -1,3 +1,5 @@
+import { wetType, eventsOf, eventWindows } from './weather.js';
+
 // Kombiniert die Quellen zu einer Konsens-Vorhersage.
 // Bewusst einfach und nachvollziehbar gehalten; die Konfidenz ist eine
 // Faustregel aus der Streuung der Quellen, keine kalibrierte Wahrscheinlichkeit.
@@ -9,7 +11,7 @@ const WET_MM = 0.1; // ab dieser Menge gilt eine Stunde als «nass»
 const THUNDER_SHARE = 0.3;
 const FOG_SHARE = 0.5;
 
-export const isWet = (kind) => kind === 'rain' || kind === 'snow' || kind === 'thunder';
+export const hasPrecip = (h) => h.precipKnown !== false && h.precip >= WET_MM;
 
 export function median(values) {
   if (!values.length) return null;
@@ -67,26 +69,53 @@ export function combineHour(entries) {
   // gewichteter Anteil der Quellen, die Gewitter bzw. Nebel melden
   const share = (key) => {
     const flags = pick(key);
-    return flags.length ? wsum(flags.filter(([v]) => v)) / wsum(flags) : 0;
+    return flags.length ? wsum(flags.filter(([v]) => v)) / wsum(flags) : null;
   };
   const thunder = share('th');
   const fog = share('fg');
 
-  let kind;
-  if (thunder >= THUNDER_SHARE) kind = 'thunder';
-  else if (precip >= WET_MM && wetShare >= 0.5) kind = temp <= 0.5 ? 'snow' : 'rain';
-  else if (fog >= FOG_SHARE) kind = 'fog';
-  else if (cloud === null) kind = 'partly';
-  else if (cloud >= 70) kind = 'cloudy';
-  else if (cloud >= 30) kind = 'partly';
-  else kind = 'clear';
+  const freezing = share('fr');
+  const hail = share('hl');
+  const phaseVotes = pick('pt', rainWeight);
+  const phaseWeights = Object.fromEntries(['none', 'rain', 'snow', 'sleet', 'freezing'].map((k) =>
+    [k, wsum(phaseVotes.filter(([v]) => v === k))]));
+  const wetVotes = Object.entries(phaseWeights).filter(([k]) => wetType(k));
+  const reportedWet = wetVotes.reduce((sum, [, w]) => sum + w, 0);
+  const wet = precip >= WET_MM && wetShare >= 0.5;
+  let precipType = 'none';
+  let phaseEstimated = false;
+  let phaseConflict = false;
+  if (reportedWet > 0 && reportedWet >= wsum(phaseVotes) * 0.5) {
+    const sorted = wetVotes.sort((a, b) => b[1] - a[1]);
+    phaseConflict = Math.abs(sorted[0][1] - sorted[1][1]) < 1e-9;
+    precipType = phaseConflict ? 'unknown' : sorted[0][0];
+  } else if (wet) {
+    // Nur ohne jegliche explizite Niederschlagsart bleibt die alte Faustregel.
+    phaseEstimated = phaseVotes.length === 0;
+    phaseConflict = !phaseEstimated;
+    precipType = phaseEstimated ? (temp <= 0.5 ? 'snow' : 'rain') : 'unknown';
+  }
+  const events = {
+    thunder: thunder === null ? null : thunder >= THUNDER_SHARE,
+    fog: fog === null ? null : fog >= FOG_SHARE,
+    freezingRain: freezing === null ? null : freezing >= THUNDER_SHARE,
+    hail: hail === null ? null : hail >= THUNDER_SHARE,
+    frost: temp <= 0, frostPossible: temp > 0 && tMin <= 0, iceRisk: false,
+  };
+  const kind = wetType(precipType) || precipType === 'unknown' ? precipType
+    : events.thunder ? 'thunder' : events.fog ? 'fog'
+      : cloud === null ? 'partly' : cloud >= 70 ? 'cloudy' : cloud >= 30 ? 'partly' : 'clear';
+  const snowfall = pick('snowCm', rainWeight);
+  const snowCm = snowfall.length ? weightedMedian(snowfall) : null;
 
   const agreement = Math.abs(wetShare - 0.5) * 2; // 1 = alle einig, 0 = halb/halb
   let conf = 0.5 * clamp01(1 - (tMax - tMin) / 6) + 0.5 * agreement;
   if (t.length < 3) conf = Math.min(conf, 0.35); // zu wenige Quellen für ein Urteil
   const confLabel = conf >= 0.7 ? 'hoch' : conf >= 0.4 ? 'mittel' : 'tief';
 
-  return { n: t.length, temp, tMin, tMax, precip, prob, cloud, wind, gust, thunder, fog, kind, conf, confLabel };
+  return { n: t.length, temp, tMin, tMax, precip, precipKnown: p.length > 0, prob, cloud, wind, gust, thunder, fog, kind, conf, confLabel,
+    precipType, phaseEstimated, phaseConflict, events, snowCm, snowSources: snowfall.length,
+    eventSources: { phase: phaseVotes.length, thunder: pick('th').length, freezing: pick('fr').length, hail: pick('hl').length } };
 }
 
 export function buildForecast(results, startMs, count = 24) {
@@ -100,35 +129,35 @@ export function buildForecast(results, startMs, count = 24) {
     const combined = combineHour(entries);
     if (combined) hours.push({ ms, ...combined });
   }
+  // Heuristischer Hinweis, keine Messung der Strassenoberfläche.
+  for (const h of hours) {
+    const recentWet = hours.some((p) => p.ms <= h.ms && p.ms >= h.ms - 3 * H
+      && hasPrecip(p) && ['rain', 'sleet', 'freezing'].includes(p.precipType));
+    h.events.iceRisk = !!h.events.freezingRain || (h.events.frost && recentWet);
+  }
   const utcOffset = ok.map((r) => r.utcOffset).find((v) => v !== null && v !== undefined) ?? null;
   return { hours, utcOffset, sourceCount: ok.length };
 }
 
-// Was die Animation für eine Stunde zeigen soll. Das Bild folgt der Wetterlage (kind),
-// damit Text und Bild immer zusammenpassen: Regen, Schnee und Gewitter nur unter
-// dichter Wolkendecke, «Bewölkt» ohne Sonne, «Klar» ohne nennenswerte Wolken.
-//   cover = sichtbare Bewölkung 0..1, rain/snow = sichtbare Stärke in mm pro Stunde,
-//   fog/thunder = 0 oder 1
+// Symbolische Animation: Niederschlagsart und Begleitereignisse bleiben getrennt.
+// Die Partikelstärke ist visuell skaliert; sie ist keine zusätzliche Wettermenge.
 export function visualState(hour) {
   const c = Math.max(0, Math.min(1, (hour.cloud ?? 50) / 100));
-  const strength = Math.max(hour.precip ?? 0, 0.3); // auch leichter Niederschlag bleibt sichtbar
-  const dry = { rain: 0, snow: 0, fog: 0, thunder: 0 };
-  switch (hour.kind) {
-    case 'thunder': // Gewitter immer mit kräftigem Regen und Blitzen
-      return { ...dry, cover: 1, rain: Math.max(strength, 1.5), thunder: 1 };
-    case 'rain':
-      return { ...dry, cover: Math.max(c, 0.96), rain: strength };
-    case 'snow':
-      return { ...dry, cover: Math.max(c, 0.96), snow: strength };
-    case 'fog':
-      return { ...dry, cover: Math.max(c, 0.9), fog: 1 };
-    case 'cloudy':
-      return { ...dry, cover: Math.max(0.84, c) };
-    case 'partly':
-      return { ...dry, cover: Math.max(0.3, Math.min(0.6, c)) };
-    default:
-      return { ...dry, cover: Math.min(c, 0.1) };
-  }
+  const events = eventsOf(hour);
+  const type = hour.precipType ?? (wetType(hour.kind) ? hour.kind : 'none');
+  const strength = wetType(type) ? Math.max(hour.precip ?? 0, 0.3) : 0;
+  const out = { cover: c, rain: 0, snow: 0, fog: events.fog ? 1 : 0,
+    thunder: events.thunder ? 1 : 0, hail: events.hail ? 1 : 0,
+    ice: events.freezingRain || events.iceRisk ? 1 : 0, frost: events.frost ? 1 : 0 };
+  if (type === 'snow') out.snow = strength;
+  if (type === 'rain' || type === 'freezing') out.rain = strength;
+  if (type === 'sleet') { out.snow = strength * 0.5; out.rain = strength * 0.5; }
+  if (wetType(type) || events.thunder || events.hail) out.cover = Math.max(c, 0.96);
+  else if (events.fog) out.cover = Math.max(c, 0.9);
+  else if (hour.kind === 'cloudy') out.cover = Math.max(0.84, c);
+  else if (hour.kind === 'partly') out.cover = Math.max(0.3, Math.min(0.6, c));
+  else if (hour.kind === 'clear') out.cover = Math.min(c, 0.1);
+  return out;
 }
 
 // Sonnenhöhe in Grad (Näherung, für Tag/Nacht in der Animation).
@@ -152,26 +181,34 @@ export function sunElevation(ms, lat, lon) {
 export function dailySummary(hours, utcOffset = 0) {
   const days = new Map();
   for (const h of hours) {
-    const day = Math.floor((h.ms + utcOffset * 1000) / 86400e3);
+    const day = Math.floor((h.ms - 1 + utcOffset * 1000) / 86400e3);
     if (!days.has(day)) days.set(day, []);
     days.get(day).push(h);
   }
   return [...days.values()].map((list) => {
     const count = (kind) => list.filter((h) => h.kind === kind).length;
-    const wet = list.filter((h) => isWet(h.kind));
+    const wet = list.filter(hasPrecip);
     const gusts = list.map((h) => h.gust ?? h.wind).filter((v) => v !== null && v !== undefined);
-    // Prägende Wetterlage: Gewitter zählt immer, Niederschlag ab zwei Stunden,
-    // Nebel ab drei Stunden, sonst die häufigste Bewölkung.
+    // Winterereignisse bleiben auch bei kurzer Dauer sichtbar; Begleitereignisse
+    // werden separat zusammengefasst und nicht durch die Hauptwetterlage verdrängt.
     let kind;
-    if (count('thunder')) kind = 'thunder';
-    else if (wet.length >= 2) kind = count('snow') > count('rain') ? 'snow' : 'rain';
+    if (list.some((h) => eventsOf(h).freezingRain)) kind = 'freezing';
+    else if (count('snow')) kind = 'snow';
+    else if (count('sleet')) kind = 'sleet';
+    else if (list.some((h) => eventsOf(h).thunder)) kind = 'thunder';
+    else if (count('unknown')) kind = 'unknown';
+    else if (wet.length >= 2) kind = 'rain';
     else if (count('fog') >= 3) kind = 'fog';
     else kind = ['cloudy', 'partly', 'clear'].reduce((best, k) => (count(k) > count(best) ? k : best), 'cloudy');
     return {
-      from: list[0].ms,
+      from: list[0].ms - H,
       to: list[list.length - 1].ms,
       hours: list.length,
       kind,
+      phaseEstimated: list.some((h) => h.kind === kind && h.phaseEstimated),
+      events: Object.fromEntries(['thunder', 'hail', 'freezingRain', 'frost', 'frostPossible', 'iceRisk', 'fog'].map((key) =>
+        [key, list.some((h) => eventsOf(h)[key] === true)])),
+      precipKnown: list.every((h) => h.precipKnown !== false),
       lo: Math.min(...list.map((h) => h.temp)),
       hi: Math.max(...list.map((h) => h.temp)),
       precip: wet.reduce((sum, h) => sum + h.precip, 0),
@@ -188,42 +225,37 @@ export function dailySummary(hours, utcOffset = 0) {
 // ---------------------------------------------------------------------------------
 export function warnings(hours) {
   const out = [];
-  const add = (level, icon, title, list) =>
-    out.push({ level, icon, title, from: list[0].ms, to: list[list.length - 1].ms, hours: list.length });
-  const pick = (test) => hours.filter(test);
+  const add = (predicate, level, icon, title) => {
+    for (const window of eventWindows(hours, predicate)) {
+      const list = window.hours;
+      const info = typeof title === 'function' ? title(list) : { title, level };
+      out.push({ level: info.level ?? level, icon, title: info.title, from: window.from, to: window.to, hours: list.length });
+    }
+  };
   const gustOf = (h) => h.gust ?? h.wind ?? 0;
-
-  const thunder = pick((h) => h.kind === 'thunder');
-  if (thunder.length) add('warn', '⛈️', 'Gewitter möglich', thunder);
-
-  const windy = pick((h) => gustOf(h) >= 50);
-  if (windy.length) {
-    const max = Math.max(...windy.map(gustOf));
+  add((h) => eventsOf(h).thunder, 'warn', '⛈️', 'Gewitter möglich');
+  add((h) => eventsOf(h).hail, 'warn', '🧊', 'Hagel möglich');
+  add((h) => eventsOf(h).freezingRain, 'warn', '🧊', 'Gefrierender Regen/Niesel möglich · Glatteisgefahr');
+  add((h) => eventsOf(h).iceRisk && !eventsOf(h).freezingRain, 'warn', '⚠️', 'Glatteis möglich (Nässe + Frost, Schätzung)');
+  add((h) => gustOf(h) >= 50, 'info', '💨', (list) => {
+    const max = Math.max(...list.map(gustOf));
     const name = max >= 89 ? 'Schwere Sturmböen' : max >= 75 ? 'Sturmböen' : max >= 62 ? 'Stürmische Böen' : 'Starke Böen';
-    add(max >= 62 ? 'warn' : 'info', '💨', `${name} bis ${Math.round(max)} km/h`, windy);
+    return { level: max >= 62 ? 'warn' : 'info', title: `${name} bis ${Math.round(max)} km/h` };
+  });
+  add((h) => ['rain', 'freezing'].includes(h.precipType ?? h.kind) && hasPrecip(h) && h.precip >= 5
+    || h.kind === 'thunder' && h.precip >= 5, 'info', '🌧️', (list) => {
+    const max = Math.max(...list.map((h) => h.precip));
+    return { level: max >= 15 ? 'warn' : 'info', title: `${max >= 15 ? 'Starkregen' : 'Kräftiger Regen'} bis ${max.toFixed(1)} mm pro Stunde` };
+  });
+  for (const [kind, name] of [['snow', 'Schneefall'], ['sleet', 'Schneeregen']]) {
+    add((h) => (h.precipType ?? h.kind) === kind, 'info', '🌨️', (list) => ({
+      title: `${name}${list.some((h) => h.phaseEstimated) ? ' (Art geschätzt)' : ''}, ` +
+        (list.every((h) => h.precipKnown !== false) ? `${list.reduce((s, h) => s + h.precip, 0).toFixed(1)} mm Niederschlag` : 'Menge teilweise unbekannt'),
+    }));
   }
-
-  const heavy = pick((h) => h.kind !== 'snow' && h.precip >= 5);
-  if (heavy.length) {
-    const max = Math.max(...heavy.map((h) => h.precip));
-    add(max >= 15 ? 'warn' : 'info', '🌧️', `${max >= 15 ? 'Starkregen' : 'Kräftiger Regen'} bis ${max.toFixed(1)} mm pro Stunde`, heavy);
-  }
-
-  const snow = pick((h) => h.kind === 'snow');
-  if (snow.length) add('info', '🌨️', `Schneefall, ${snow.reduce((s, h) => s + h.precip, 0).toFixed(1)} mm Niederschlag`, snow);
-
-  const frost = pick((h) => h.temp <= 0);
-  const maybeFrost = pick((h) => (h.tMin ?? h.temp) <= 0);
-  if (frost.length) add('info', '❄️', `Frost bis ${Math.round(Math.min(...frost.map((h) => h.temp)))}°`, frost);
-  else if (maybeFrost.length) {
-    add('info', '❄️', `Frost nicht ausgeschlossen (kälteste Quelle ${Math.round(Math.min(...maybeFrost.map((h) => h.tMin)))}°)`, maybeFrost);
-  }
-
-  const heat = pick((h) => h.temp >= 30);
-  if (heat.length) add('warn', '🌡️', `Hitze bis ${Math.round(Math.max(...heat.map((h) => h.temp)))}°`, heat);
-
-  const fog = pick((h) => h.kind === 'fog');
-  if (fog.length) add('info', '🌫️', 'Nebel', fog);
-
+  add((h) => eventsOf(h).frost, 'info', '❄️', (list) => ({ title: `Frost bis ${Math.round(Math.min(...list.map((h) => h.temp)))}°` }));
+  add((h) => eventsOf(h).frostPossible, 'info', '❄️', (list) => ({ title: `Frost nicht ausgeschlossen (kälteste Quelle ${Math.round(Math.min(...list.map((h) => h.tMin)))}°)` }));
+  add((h) => h.temp >= 30, 'warn', '🌡️', (list) => ({ title: `Hitze bis ${Math.round(Math.max(...list.map((h) => h.temp)))}°` }));
+  add((h) => eventsOf(h).fog, 'info', '🌫️', 'Nebel');
   return out.sort((a, b) => (a.level === b.level ? a.from - b.from : a.level === 'warn' ? -1 : 1));
 }

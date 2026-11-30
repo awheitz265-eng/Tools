@@ -1,7 +1,10 @@
+import { fromWmo, fromMetSymbol, fromBrightSky } from './weather.js';
+
 // Datenquellen. Jede Quelle liefert stündliche Werte als Map: UTC-Millisekunden -> { t, p, pp, cc }
 //   t  = Temperatur (°C), p = Niederschlag der Stunde (mm),
 //   pp = Niederschlagswahrscheinlichkeit (%), cc = Bewölkung (%),
-//   ws = Wind (km/h), wg = Böen (km/h), th = Gewitter (ja/nein), fg = Nebel (ja/nein)
+//   ws = Wind (km/h), wg = Böen (km/h), th = Gewitter, fg = Nebel, fr = gefrierender Niederschlag, hl = Hagel
+//   pt = Niederschlagsart, snowCm = modellierter Neuschnee pro Stunde (cm); Codes bleiben erhalten.
 // Was eine Quelle nicht liefert, ist null.
 // Fällt eine Quelle aus, läuft die App mit den übrigen weiter.
 
@@ -38,13 +41,19 @@ function openMeteo(model, regional = false) {
   };
 }
 
-async function openMeteoLoad(model, lat, lon) {
+async function openMeteoLoad(model, lat, lon, extra = true) {
   const url =
     'https://api.open-meteo.com/v1/forecast' +
     `?latitude=${lat}&longitude=${lon}` +
     '&hourly=temperature_2m,precipitation,precipitation_probability,cloud_cover,wind_speed_10m,wind_gusts_10m,weather_code' +
+    (extra ? ',snowfall,rain' : '') +
     `&models=${model}&timeformat=unixtime&timezone=auto&forecast_days=4`;
-  const data = await getJson(url);
+  let data;
+  try { data = await getJson(url); } catch (e) {
+    // Zusatzfelder dürfen keine ansonsten verfügbare Quelle ausschliessen.
+    if (extra && e.message === 'HTTP 400') return openMeteoLoad(model, lat, lon, false);
+    throw e;
+  }
   const hourly = data.hourly || {};
   const col = (name) => hourly[name] ?? hourly[`${name}_${model}`] ?? [];
   const time = hourly.time || [];
@@ -54,15 +63,19 @@ async function openMeteoLoad(model, lat, lon) {
   const cc = col('cloud_cover');
   const ws = col('wind_speed_10m');
   const wg = col('wind_gusts_10m');
+  const snow = col('snowfall');
+  const rain = col('rain');
   const code = col('weather_code'); // WMO-Code: 45/48 Nebel, 95–99 Gewitter
   const hours = new Map();
   time.forEach((sec, i) => {
     if (num(t[i]) === null) return;
     const c = num(code[i]);
+    const flags = fromWmo(c);
+    // Expliziten Eisregen nie durch Temperatur oder Mengenfelder überschreiben.
+    if (flags.pt !== 'freezing' && num(snow[i]) > 0) flags.pt = num(rain[i]) > 0 ? 'sleet' : 'snow';
     hours.set(sec * 1000, {
       t: t[i], p: num(p[i]), pp: num(pp[i]), cc: num(cc[i]), ws: num(ws[i]), wg: num(wg[i]),
-      th: c === null ? null : c >= 95 && c <= 99,
-      fg: c === null ? null : c === 45 || c === 48,
+      weatherCode: c, snowCm: num(snow[i]), ...flags,
     });
   });
   return { hours, utcOffset: num(data.utc_offset_seconds), elevation: num(data.elevation) };
@@ -83,7 +96,7 @@ async function metNorway(lat, lon) {
     const gust = num(d.wind_speed_of_gust); // m/s, nicht überall vorhanden
     hours.set(ms, {
       t: d.air_temperature, p: null, pp: null, cc: num(d.cloud_area_fraction),
-      ws: wind === null ? null : wind * 3.6, wg: gust === null ? null : gust * 3.6, th: null, fg: null,
+      ws: wind === null ? null : wind * 3.6, wg: gust === null ? null : gust * 3.6, snowCm: null, ...fromMetSymbol(null),
     });
   }
   // MET Norway gibt Niederschlag und Wettersymbol für die FOLGENDE Stunde an, die
@@ -97,8 +110,7 @@ async function metNorway(lat, lon) {
     target.pp = num(next.details?.probability_of_precipitation);
     const symbol = next.summary?.symbol_code;
     if (typeof symbol === 'string') {
-      target.th = symbol.includes('thunder');
-      target.fg = symbol.startsWith('fog');
+      Object.assign(target, fromMetSymbol(symbol), { weatherSymbol: symbol });
     }
   }
   return { hours, utcOffset: null };
@@ -121,8 +133,7 @@ async function brightSky(lat, lon) {
       cc: num(row.cloud_cover),
       ws: num(row.wind_speed),
       wg: num(row.wind_gust_speed),
-      th: typeof row.condition === 'string' ? row.condition === 'thunderstorm' : null,
-      fg: typeof row.condition === 'string' ? row.condition === 'fog' : null,
+      weatherCondition: row.condition ?? null, snowCm: null, ...fromBrightSky(row.condition, row.icon),
     });
   }
   return { hours, utcOffset: null };

@@ -96,10 +96,10 @@ test('buildForecast reicht das Gewicht der Quelle durch', () => {
 import { visualState } from '../js/ensemble.js';
 
 test('Bild passt zur Wetterlage, auch wenn die Bewölkungszahl nicht dazu passt', () => {
-  assert.deepEqual(visualState({ kind: 'rain', cloud: 40, precip: 0.1 }), { cover: 0.96, rain: 0.3, snow: 0, fog: 0, thunder: 0 });
-  assert.deepEqual(visualState({ kind: 'snow', cloud: 100, precip: 1.5 }), { cover: 1, rain: 0, snow: 1.5, fog: 0, thunder: 0 });
-  assert.deepEqual(visualState({ kind: 'thunder', cloud: 30, precip: 0 }), { cover: 1, rain: 1.5, snow: 0, fog: 0, thunder: 1 });
-  assert.deepEqual(visualState({ kind: 'fog', cloud: 20, precip: 0 }), { cover: 0.9, rain: 0, snow: 0, fog: 1, thunder: 0 });
+  assert.deepEqual(visualState({ kind: 'rain', cloud: 40, precip: 0.1 }), { cover: 0.96, rain: 0.3, snow: 0, fog: 0, thunder: 0, hail: 0, ice: 0, frost: 0 });
+  assert.deepEqual(visualState({ kind: 'snow', cloud: 100, precip: 1.5 }), { cover: 1, rain: 0, snow: 1.5, fog: 0, thunder: 0, hail: 0, ice: 0, frost: 0 });
+  assert.deepEqual(visualState({ kind: 'thunder', cloud: 30, precip: 0 }), { cover: 0.96, rain: 0, snow: 0, fog: 0, thunder: 1, hail: 0, ice: 0, frost: 0 });
+  assert.deepEqual(visualState({ kind: 'fog', cloud: 20, precip: 0 }), { cover: 0.9, rain: 0, snow: 0, fog: 1, thunder: 0, hail: 0, ice: 0, frost: 0 });
   assert.equal(visualState({ kind: 'cloudy', cloud: 70, precip: 0.05 }).cover, 0.84);
   assert.equal(visualState({ kind: 'cloudy', cloud: null }).rain, 0);
   assert.equal(visualState({ kind: 'partly', cloud: 69 }).cover, 0.6);

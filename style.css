@@ -113,3 +113,8 @@ details p { color: var(--dim); font-size: 0.9rem; margin: 8px 0 0; }
   main > .table-wrap { font-size: 0.82rem; }
 }
 footer { margin-top: 28px; color: var(--dim); font-size: 0.8rem; }
+
+.event-label { display: block; white-space: normal; min-width: 9em; }
+.event-label + .event-label { color: var(--accent); font-size: 0.85em; margin-top: 3px; }
+.event-detail { display: block; white-space: normal; color: var(--dim); font-size: 0.75em; }
+.warnings .when { white-space: normal; }

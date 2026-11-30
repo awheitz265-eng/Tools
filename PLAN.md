@@ -1,5 +1,13 @@
 # Plan Wetterkonsens
 
+## Ergänzung 30.11.2026
+
+Schnee, Schneeregen, gefrierender Niederschlag, Hagel und kombinierte Ereignisse
+sind umgesetzt. Liste, Animation und Zusammenfassung verwenden gemeinsame
+Ereignisdaten. Zeitfenster und Niederschlagsrisiko sind präzisiert.
+Aktuelle Regeln, Quellenprüfung und Grenzen: [WEATHER_EVENTS.md](WEATHER_EVENTS.md).
+Die folgenden Abschnitte dokumentieren den früheren Entwicklungsstand.
+
 ## Vorgaben (Stand 10.11.2026)
 - Geräte: Android-Handy und iPad → Progressive Web App, gehostet auf GitHub Pages
 - Vorhersage: stündlich, 48 Stunden (seit 10.11.2026, vorher 24); Temperatur, Niederschlag, Wind und Böen, Gewitter, Nebel

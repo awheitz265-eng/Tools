@@ -10,8 +10,8 @@ const hour = (i, o = {}) => ({ ms: Date.UTC(2026, 10, 11, 12) + i * H, temp: 8, 
 test('Tagesübersicht: Tage nach Ortszeit, Kennzahlen und prägende Wetterlage', () => {
   const hours = Array.from({ length: 48 }, (_, i) =>
     hour(i, i >= 14 && i < 18 ? { kind: 'rain', precip: 1.5, temp: 5, gust: 60 } : i >= 40 ? { kind: 'clear', temp: 12 } : {}));
-  const days = dailySummary(hours, 3600); // UTC+1: der erste Tag beginnt um 13 Uhr Ortszeit
-  assert.deepEqual(days.map((d) => d.hours), [11, 24, 13]);
+  const days = dailySummary(hours, 3600); // UTC+1: erste Niederschlagsstunde 12–13 Uhr Ortszeit
+  assert.deepEqual(days.map((d) => d.hours), [12, 24, 12]);
   assert.equal(days[0].kind, 'cloudy');
   assert.equal(days[0].wetHours, 0);
   assert.equal(days[1].kind, 'rain');
@@ -51,7 +51,7 @@ test('Hinweise: Schwellen, Zeitspannen und Reihenfolge', () => {
   ]);
   assert.deepEqual(list.map((n) => n.level), ['warn', 'warn', 'warn', 'info', 'info', 'info']);
   const rain = list[1];
-  assert.equal(rain.from, hours[2].ms);
+  assert.equal(rain.from, hours[2].ms - H);
   assert.equal(rain.to, hours[3].ms);
   assert.equal(rain.hours, 2);
 });

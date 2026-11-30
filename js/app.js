@@ -1,3 +1,4 @@
+import { KIND, describeWeather } from './weather.js';
 import { SOURCES, fetchAll, fetchTruth, searchPlaces } from './sources.js';
 import { emptyStore, resolveKey, pendingCount, recordForecasts, evaluate, prune, learnedWeights, report, MIN_HOURS, FULL_HOURS } from './verify.js';
 import { buildForecast, dailySummary, warnings } from './ensemble.js';
@@ -8,17 +9,9 @@ const H = 3600e3;
 const STORE_KEY = 'wetter.letzterStand';
 const VERIFY_KEY = 'wetter.auswertung';
 const SPEED_KEY = 'wetter.tempo';
-const VERSION = '12.11.2026-3'; // steht unten auf der Seite, um den geladenen Stand zu erkennen
+const VERSION = '30.11.2026-1'; // steht unten auf der Seite, um den geladenen Stand zu erkennen
 const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const KIND = {
-  clear: ['☀️', 'Klar'],
-  partly: ['⛅', 'Teils bewölkt'],
-  cloudy: ['☁️', 'Bewölkt'],
-  fog: ['🌫️', 'Nebel'],
-  rain: ['🌧️', 'Regen'],
-  snow: ['🌨️', 'Schnee'],
-  thunder: ['⛈️', 'Gewitter'],
-};
+
 
 const scene = new Scene($('scene'), (progress, playing) => {
   $('scrub').value = Math.round(progress * 1000);
@@ -63,7 +56,7 @@ function render(place, forecast, sources, loadedAt, stale) {
   noteBox.replaceChildren();
   for (const n of notes) {
     const item = el('li', undefined, n.level);
-    item.append(el('span', n.icon, 'icon'), el('strong', n.title), el('span', ` ${dayTime(n.from)} bis ${dayTime(n.to + H)}`, 'when'));
+    item.append(el('span', n.icon, 'icon'), el('strong', n.title), el('span', ` ${dayTime(n.from)} bis ${dayTime(n.to)}`, 'when'));
     noteBox.append(item);
   }
   $('warnings-note').hidden = notes.length === 0;
@@ -72,17 +65,17 @@ function render(place, forecast, sources, loadedAt, stale) {
   const dayBox = $('days');
   dayBox.replaceChildren();
   for (const d of dailySummary(forecast.hours, off)) {
-    const [icon, text] = KIND[d.kind] ?? KIND.cloudy;
+    const [icon] = KIND[d.kind] ?? KIND.cloudy;
     const card = el('div', undefined, 'day-card');
     const date = local(d.from).toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
-    const part = d.hours >= 24 ? '' : ` · ${hh(d.from)} bis ${hh(d.to + H)}`;
+    const part = d.hours >= 24 ? '' : ` · ${hh(d.from)} bis ${hh(d.to)}`;
     card.append(
       el('div', date, 'day-name'),
       el('div', part ? part.slice(3) : 'ganzer Tag', 'day-part'),
       el('div', icon, 'day-icon'),
-      el('div', text, 'day-kind'),
+      el('div', describeWeather(d).map((x) => x.text).join(' · '), 'day-kind'),
       el('div', `${Math.round(d.lo)}° bis ${Math.round(d.hi)}°`, 'day-temp'),
-      el('div', d.wetHours ? `${d.precip.toFixed(1)} mm in ${d.wetHours} Std.` : 'trocken', 'day-line'),
+      el('div', !d.precipKnown ? 'Niederschlagsmenge lückenhaft' : d.wetHours ? `${d.precip.toFixed(1)} mm in ${d.wetHours} Std.` : 'trocken', 'day-line'),
       el('div', d.maxGust === null ? 'Wind: keine Angabe' : `Böen bis ${Math.round(d.maxGust)} km/h`, 'day-line'),
     );
     dayBox.append(card);
@@ -93,7 +86,7 @@ function render(place, forecast, sources, loadedAt, stale) {
   let lastDay = null;
   for (const h of forecast.hours) {
     // Zwischenzeile bei jedem neuen Tag
-    const day = new Date(h.ms + off * 1000).toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    const day = new Date(h.ms - 1 + off * 1000).toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
     if (day !== lastDay) {
       const head = el('tr', undefined, 'day');
       const cell = el('td', day);
@@ -102,16 +95,23 @@ function render(place, forecast, sources, loadedAt, stale) {
       body.append(head);
       lastDay = day;
     }
-    const [icon, text] = KIND[h.kind] ?? KIND.cloudy;
+    const labels = describeWeather(h);
+    const weather = el('td', undefined, 'kind');
+    for (const label of labels) weather.append(el('span', `${label.icon} ${label.text}`, 'event-label'));
+    if (h.phaseConflict) weather.append(el('small', 'Quellen widersprechen sich zur Niederschlagsart', 'event-detail'));
+    if (h.snowCm !== null && h.snowCm !== undefined && ['snow', 'sleet'].includes(h.precipType)) {
+      weather.append(el('small', `${h.snowCm.toFixed(1)} cm Neuschnee · ${h.snowSources} Quellen`, 'event-detail'));
+    }
+    if (h.eventSources) weather.title = `Quellen mit Angaben: Niederschlagsart ${h.eventSources.phase}, Gewitter ${h.eventSources.thunder}, Eisregen ${h.eventSources.freezing}, Hagel ${h.eventSources.hail}. Fehlende Angaben sind unbekannt.`;
     const wind = h.wind === null || h.wind === undefined ? '–' : `${Math.round(h.wind)}` + (h.gust === null || h.gust === undefined ? '' : `/${Math.round(h.gust)}`);
     const row = el('tr');
     row.append(
-      el('td', hourLabel(h.ms, forecast.utcOffset)),
-      el('td', `${icon} ${text}`, 'kind'),
+      el('td', `${hourLabel(h.ms - H, forecast.utcOffset)}–${hourLabel(h.ms, forecast.utcOffset)}`),
+      weather,
       el('td', `${Math.round(h.temp)}°`, 'num strong'),
       el('td', `${Math.round(h.tMin)}…${Math.round(h.tMax)}°`, 'num dim wide-only'),
-      el('td', h.precip.toFixed(1), 'num'),
-      el('td', `${Math.round(h.prob * 100)} %`, 'num'),
+      el('td', h.precipKnown === false ? '–' : h.precip.toFixed(1), 'num'),
+      el('td', h.precipKnown === false ? '–' : `${Math.round(h.prob * 100)} %`, 'num'),
       el('td', wind, 'num'),
       el('td', h.confLabel, `conf conf-${h.confLabel}`),
     );
@@ -255,7 +255,11 @@ async function evaluateOtherPlaces(currentKey) {
 
 function readSaved() {
   try {
-    return JSON.parse(localStorage.getItem(STORE_KEY));
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY));
+    for (const h of saved?.forecast?.hours ?? []) {
+      if (!h.events && ['snow', 'rain'].includes(h.kind)) h.phaseEstimated = true;
+    }
+    return saved;
   } catch {
     return null;
   }

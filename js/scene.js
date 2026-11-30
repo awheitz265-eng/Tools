@@ -1,13 +1,11 @@
 // Animierte Wettersequenz: spielt die Vorhersage als kurzen «Film» auf einem Canvas ab.
-import { sunElevation, visualState, isWet } from './ensemble.js';
+import { sunElevation, visualState, hasPrecip } from './ensemble.js';
+import { describeWeather, eventsOf, eventWindows, formatWindows } from './weather.js';
 
 const MS_PER_HOUR = 800; // Abspieltempo: so lange dauert eine Vorhersagestunde
 const INTRO = 0.06; // Anteil Titelbild am Anfang
 const OUTRO = 0.92; // ab hier Zusammenfassung
-const KIND_TEXT = {
-  clear: 'Klar', partly: 'Teils bewölkt', cloudy: 'Bewölkt', fog: 'Nebel',
-  rain: 'Regen', snow: 'Schnee', thunder: 'Gewitter',
-};
+
 const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 
 const lerp = (a, b, f) => a + (b - a) * f;
@@ -633,6 +631,9 @@ export class Scene {
       snow: lerp(va.snow, vb.snow, ease),
       fog: lerp(va.fog, vb.fog, ease),
       thunder: lerp(va.thunder, vb.thunder, ease),
+      hail: lerp(va.hail, vb.hail, ease),
+      ice: lerp(va.ice, vb.ice, ease),
+      frost: lerp(va.frost, vb.frost, ease),
       wind: lerp(a.wind ?? 0, b.wind ?? 0, k),
       gust: lerp(a.gust ?? a.wind ?? 0, b.gust ?? b.wind ?? 0, k),
       hasWind: near.wind !== null && near.wind !== undefined,
@@ -671,8 +672,8 @@ export class Scene {
       dusk: clamp01(1 - Math.abs(elev) / 10), // Sonne nahe am Horizont
       // Die Trägheit hinkt nach; darum zielt das Bild auf das Wetter eine knappe halbe
       // Stunde voraus. So liegt die Mitte des Übergangs wieder beim Wechsel der Beschriftung.
-      ...(({ cover, rain, snow, fog, thunder }) => ({ cover, rain, snow, fog, thunder }))(
-        this.stateAt(clamp01(main + 0.45 / Math.max(1, this.data.hours.length - 1))),
+      ...(({ cover, rain, snow, fog, thunder, hail, ice, frost }) => ({ cover, rain, snow, fog, thunder, hail, ice, frost }))(
+        this.frameDt === null ? s : this.stateAt(clamp01(main + 0.45 / Math.max(1, this.data.hours.length - 1))),
       ),
     };
     if (!this.vis || this.frameDt === null) this.vis = target; // Sprung (Regler, Start): sofort übernehmen
@@ -681,9 +682,15 @@ export class Scene {
       for (const key of Object.keys(target)) this.vis[key] += (target[key] - this.vis[key]) * follow;
     }
     this.frameDt = null;
-    Object.assign(s, { cover: this.vis.cover, rain: this.vis.rain, snow: this.vis.snow, fog: this.vis.fog, thunder: this.vis.thunder });
+    Object.assign(s, { cover: this.vis.cover, rain: this.vis.rain, snow: this.vis.snow, fog: this.vis.fog, thunder: this.vis.thunder, hail: this.vis.hail, ice: this.vis.ice, frost: this.vis.frost });
+    // Kurze markante Ereignisse bleiben während ihrer beschrifteten Stunde sichtbar.
+    const currentVisual = visualState(s.hour);
+    for (const key of ['rain', 'snow', 'hail', 'ice', 'frost']) {
+      s[key] = currentVisual[key] > 0 ? Math.max(s[key], currentVisual[key] * 0.6) : 0;
+    }
+    s.thunder = currentVisual.thunder ? Math.max(s.thunder, 0.6) : 0;
     const day = this.vis.day;
-    const cover = s.cover;
+    const cover = Math.max(s.cover, currentVisual.rain || currentVisual.snow || currentVisual.thunder || currentVisual.hail ? 0.96 : 0);
     // Horizont so, dass zwischen ihm und der Zeitleiste Platz für Wald und Dorf bleibt
     const horizon = Math.max(h * 0.45, h - u * 62);
 
@@ -847,9 +854,11 @@ export class Scene {
     // Gewitter: Blitz im Himmel (die Berge verdecken sein unteres Ende)
     let flash = 0;
     if (s.thunder > 0.3) {
+      if (!this.thunderActive) this.thunderSince = clock;
+      const elapsed = clock - this.thunderSince;
       const period = 2400;
-      const idx = Math.floor(clock / period);
-      const since = clock - idx * period - R[(idx * 13) % 600] * 1300;
+      const idx = Math.floor(elapsed / period);
+      const since = elapsed - idx * period;
       if (since >= 0 && since < 460) {
         flash = since < 80 || (since > 150 && since < 240) ? 1 : 0.35 * (1 - since / 460);
         if (since < 240) {
@@ -875,6 +884,8 @@ export class Scene {
         }
       }
     }
+
+    this.thunderActive = s.thunder > 0.3;
 
     // ---------- Landschaft ----------
     const snowGround = clamp01(s.snow / 0.3) * 0.85;
@@ -935,6 +946,22 @@ export class Scene {
       this.village = paintGround(this.ground.getContext('2d'), w, h, u, horizon, this.ridges, { ...light, low });
     }
     ctx.drawImage(this.ground, 0, 0);
+    // Symbolische Frost-/Eisreflexe im Vordergrund, keine bestätigte Strassenvereisung.
+    if (s.ice > 0.02 || s.frost > 0.02) {
+      const alpha = Math.max(s.ice * 0.2, s.frost * 0.08);
+      const sheen = ctx.createLinearGradient(0, horizon, 0, h);
+      sheen.addColorStop(0, 'rgba(190,225,250,0)');
+      sheen.addColorStop(1, `rgba(190,225,250,${alpha})`);
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, horizon, w, h - horizon);
+      ctx.strokeStyle = `rgba(215,240,255,${s.ice * 0.6})`;
+      ctx.lineWidth = Math.max(1, u * 0.2);
+      for (let i = 0; i < 18; i++) {
+        const x = R[i + 110] * w;
+        const y = horizon + (h - horizon) * (0.3 + R[i + 145] * 0.55);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + u * (1 + R[i] * 4), y - u * 0.4); ctx.stroke();
+      }
+    }
 
     // Rauch aus den Kaminen, wenn geheizt wird; der Wind biegt ihn um
     if (s.temp < 12) {
@@ -1004,6 +1031,18 @@ export class Scene {
           ctx.fill();
         }
       });
+    }
+
+    if (s.hail > 0.03) {
+      ctx.fillStyle = `rgba(225,242,255,${0.9 * s.hail})`;
+      ctx.strokeStyle = `rgba(130,170,210,${s.hail})`;
+      ctx.lineWidth = Math.max(1, u * 0.12);
+      for (let i = 0; i < 60; i++) {
+        const phase = (R[i + 200] + t * (0.7 + R[i] * 0.4)) % 1;
+        const x = ((R[i + 80] - t * blow * 0.08) % 1 + 1) % 1 * w;
+        const y = phase < 0.8 ? phase / 0.8 * h * 0.85 : h * 0.85 - Math.sin((phase - 0.8) / 0.2 * Math.PI) * u * 6;
+        ctx.beginPath(); ctx.arc(x, y, u * (0.35 + R[i + 30] * 0.45), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
     }
 
     // ---------- Nebel: verschluckt Berge und Wald, zieht in Schwaden über die Wiese ----------
@@ -1096,8 +1135,8 @@ export class Scene {
       place.name,
       `${WEEKDAYS[local.getUTCDay()]} ${String(local.getUTCHours()).padStart(2, '0')}:00`,
       `${Math.round(hr.temp)}°`,
-      KIND_TEXT[hr.kind],
-      `Niederschlag ${hr.precip.toFixed(1)} mm · Risiko ${Math.round(hr.prob * 100)} %`,
+      describeWeather(hr).map((x) => x.text),
+      hr.precipKnown === false ? 'Niederschlagsmenge unbekannt' : `Niederschlag ${hr.precip.toFixed(1)} mm · Niederschlagsrisiko ${Math.round(hr.prob * 100)} %`,
       hr.wind === null || hr.wind === undefined
         ? 'Wind: keine Angabe'
         : `Wind ${Math.round(hr.wind)} km/h` + (hr.gust === null || hr.gust === undefined ? '' : ` · Böen ${Math.round(hr.gust)} km/h`),
@@ -1108,7 +1147,7 @@ export class Scene {
       this.textKey = textKey;
       this.textLayer ??= newCanvas(1, 1);
       this.textLayer.width = w;
-      this.textLayer.height = Math.ceil(pad + u * 60);
+      this.textLayer.height = Math.ceil(pad + u * 86);
       paintText(this.textLayer.getContext('2d'), w, u, pad, lines);
     }
     ctx.drawImage(this.textLayer, 0, 0);
@@ -1123,12 +1162,9 @@ export class Scene {
     const { place, summary, hours, sourceCount } = this.data;
     const p = this.progress;
     const off = this.data.utcOffset ?? -new Date(hours[0].ms).getTimezoneOffset() * 60;
-    // Wochentag und Uhrzeit, z.B. «Mi 15:00» (der Zeitraum reicht über mehrere Tage)
-    const clock = (ms) => {
-      const d = new Date(ms + off * 1000);
-      return `${WEEKDAYS[d.getUTCDay()]} ${String(d.getUTCHours()).padStart(2, '0')}:00`;
-    };
-    const span = (list) => `${clock(list[0])} bis ${clock(list[list.length - 1] + 3600e3)}`;
+    const span = (windows) => windows.length > 1
+      ? `${windows.length} getrennte Phasen · ${windows.reduce((n, w) => n + w.hours.length, 0)} Std.`
+      : formatWindows(windows, off);
 
     const intro = clamp01(1 - (p - INTRO * 0.6) / (INTRO * 0.4));
     if (p < INTRO && intro > 0) {
@@ -1153,19 +1189,19 @@ export class Scene {
     if (outro > 0) {
       const lines = [
         ['Temperatur', `${Math.round(summary.lo)}° bis ${Math.round(summary.hi)}°`],
-        ['Niederschlag', summary.wet ? `${summary.total.toFixed(1)} mm in ${summary.wet} Std.` : 'keiner erwartet'],
-        ['Nass', summary.wet ? span([summary.wetFrom, summary.wetTo]) : '–'],
+        ['Niederschlag', !summary.precipKnown ? 'Menge lückenhaft' : summary.wet ? `${summary.total.toFixed(1)} mm in ${summary.wet} Std.` : 'keiner erwartet'],
+        ['Nass', summary.wet ? span(summary.wetWindows) : '–'],
         ['Wind', summary.maxGust === null ? 'keine Angabe' : `Böen bis ${Math.round(summary.maxGust)} km/h`],
       ];
-      if (summary.thunder.length) lines.push(['Gewitter', `möglich ${span(summary.thunder)}`]);
-      if (summary.fog.length) lines.push(['Nebel', span(summary.fog)]);
+      for (const event of summary.eventRows) lines.push([event.label, span(event.windows)]);
       lines.push(['Konfidenz', summary.confText]);
       const bw = Math.min(w - pad * 2, u * 88);
-      const bh = u * (16 + lines.length * 8.5);
+      const gap = Math.min(8.5, (h / u - 24) / Math.max(1, lines.length));
+      const bh = u * (16 + lines.length * gap);
       const bx = (w - bw) / 2;
-      const by = h * 0.4 - bh / 2;
+      const by = Math.max(pad, (h - bh) / 2);
       ctx.globalAlpha = outro;
-      ctx.fillStyle = 'rgba(10,16,30,0.95)';
+      ctx.fillStyle = 'rgba(10,16,30,0.98)';
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, u * 4);
       ctx.fill();
@@ -1174,15 +1210,15 @@ export class Scene {
       ctx.font = `700 ${u * 5.4}px system-ui, sans-serif`;
       ctx.fillText('Zusammenfassung', bx + u * 6, by + u * 10);
       lines.forEach(([label, value], i) => {
-        const y = by + u * (20 + i * 8.5);
+        const y = by + u * (19 + i * gap);
         ctx.fillStyle = 'rgba(255,255,255,0.7)';
         ctx.textAlign = 'left';
-        ctx.font = `500 ${u * 4.2}px system-ui, sans-serif`;
-        ctx.fillText(label, bx + u * 6, y);
+        ctx.font = `500 ${u * 3.5}px system-ui, sans-serif`;
+        ctx.fillText(label, bx + u * 4, y, bw * 0.35);
         ctx.fillStyle = '#fff';
         ctx.textAlign = 'right';
-        ctx.font = `700 ${u * 4.6}px system-ui, sans-serif`;
-        ctx.fillText(value, bx + bw - u * 6, y, bw * 0.62);
+        ctx.font = `700 ${u * 3.5}px system-ui, sans-serif`;
+        ctx.fillText(value, bx + bw - u * 4, y, bw * 0.55);
       });
       ctx.globalAlpha = 1;
     }
@@ -1250,7 +1286,7 @@ export class Scene {
     // Niederschlag
     const barW = Math.max(2, step * 0.55);
     hrs.forEach((x, i) => {
-      if (!isWet(x.kind)) return;
+      if (!hasPrecip(x)) return;
       const bh = clamp01(x.precip / 4) * (y1 - y0) * 0.9 + u;
       ctx.fillStyle = `rgba(110,180,255,${0.35 + 0.5 * clamp01(x.prob)})`;
       ctx.fillRect(xs(i) - barW / 2, y1 - bh, barW, bh);
@@ -1336,16 +1372,24 @@ function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf]) {
   g.font = `800 ${u * 22}px system-ui, sans-serif`;
   row(temp, pad, pad + u * 29, { fixed: false }); // steht allein, darf natürlich gesetzt sein
   g.font = `600 ${u * 6}px system-ui, sans-serif`;
-  row(kind, pad, pad + u * 37.5);
+  row(kind[0], pad, pad + u * 37.5, { max: w - pad * 2 });
+  let extra = 0;
+  g.font = `600 ${u * 3.7}px system-ui, sans-serif`;
+  g.fillStyle = '#ffcf83';
+  for (const label of kind.slice(1)) {
+    extra += 4.8;
+    row(label, pad, pad + u * (37.5 + extra), { max: w - pad * 2 });
+  }
+  g.fillStyle = '#fff';
   g.font = `500 ${u * 4.2}px system-ui, sans-serif`;
-  row(rain, pad, pad + u * 44, { max: w - pad * 2 });
-  row(wind, pad, pad + u * 49.5, { max: w - pad * 2 });
-  row(conf, pad, pad + u * 55, { max: w - pad * 2 });
+  row(rain, pad, pad + u * (44 + extra), { max: w - pad * 2 });
+  row(wind, pad, pad + u * (49.5 + extra), { max: w - pad * 2 });
+  row(conf, pad, pad + u * (55 + extra), { max: w - pad * 2 });
 }
 
 // Kennzahlen für die Zusammenfassung am Schluss
-function summarize(hours) {
-  const wetHours = hours.filter((x) => isWet(x.kind));
+export function summarize(hours) {
+  const wetHours = hours.filter(hasPrecip);
   const gusts = hours.map((x) => x.gust ?? x.wind).filter((v) => v !== null && v !== undefined);
   const count = (label) => hours.filter((x) => x.confLabel === label).length;
   const [hoch, mittel, tief] = [count('hoch'), count('mittel'), count('tief')];
@@ -1356,11 +1400,20 @@ function summarize(hours) {
     hi: Math.max(...hours.map((x) => x.temp)),
     total: wetHours.reduce((sum, x) => sum + x.precip, 0),
     wet: wetHours.length,
-    wetFrom: wetHours[0]?.ms,
-    wetTo: wetHours[wetHours.length - 1]?.ms,
+    precipKnown: hours.every((h) => h.precipKnown !== false),
+    wetWindows: eventWindows(hours, hasPrecip),
+    eventRows: [
+      ['Schnee', (h) => (h.precipType ?? h.kind) === 'snow'],
+      ['Schneeregen', (h) => (h.precipType ?? h.kind) === 'sleet'],
+      ['Eisregen möglich', (h) => eventsOf(h).freezingRain],
+      ['Glatteis möglich', (h) => eventsOf(h).iceRisk || eventsOf(h).freezingRain],
+      ['Frost', (h) => eventsOf(h).frost],
+      ['Frost möglich', (h) => eventsOf(h).frostPossible],
+      ['Gewitter möglich', (h) => eventsOf(h).thunder],
+      ['Hagel möglich', (h) => eventsOf(h).hail],
+      ['Nebel', (h) => eventsOf(h).fog],
+    ].map(([label, predicate]) => ({ label, windows: eventWindows(hours, predicate) })).filter((e) => e.windows.length),
     maxGust: gusts.length ? Math.max(...gusts) : null,
-    thunder: hours.filter((x) => x.kind === 'thunder').map((x) => x.ms),
-    fog: hours.filter((x) => x.kind === 'fog').map((x) => x.ms),
     confText: `meist ${main} (${top}/${hours.length} Std.)`,
   };
 }
