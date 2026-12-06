@@ -142,6 +142,111 @@ function makeCloudTextures() {
   });
 }
 
+// Mehrere eigenständige Volumenwolken, keine vervielfältigte Vektorsilhouette.
+// Positive Dichte aus leicht überlappenden Zellen, mit kleinen unregelmässigen
+// Rändern, nahezu horizontaler Basis und tiefer liegendem Kernschatten.
+function cloudDetail(x, y, seed) {
+  function hash(i, j) {
+    let v = Math.imul(i + seed * 31, 374761393) ^ Math.imul(j + seed * 17, 668265263);
+    v = Math.imul(v ^ (v >>> 13), 1274126177);
+    return ((v ^ (v >>> 16)) >>> 0) / 4294967295;
+  }
+  const i = Math.floor(x), j = Math.floor(y);
+  const sx = smoothRange(0, 1, x - i), sy = smoothRange(0, 1, y - j);
+  return lerp(lerp(hash(i, j), hash(i + 1, j), sx),
+    lerp(hash(i, j + 1), hash(i + 1, j + 1), sx), sy);
+}
+
+function makeCumulusAtlas() {
+  const cw = 176, ch = 112;
+  return Array.from({ length: 10 }, (_, variant) => {
+    const seed = 127 + variant * 53;
+    const rnd = seeded(52, seed * 7919);
+    const cells = [];
+    // Das Dach folgt je nach Wolke einer anderen, asymmetrischen Wölbung.
+    const crown = 0.29 + rnd[0] * 0.41;
+    const height = 0.29 + rnd[1] * 0.23;
+    for (let i = 0; i < 7; i++) {
+      const px = 0.15 + i * 0.115 + (rnd[2 + i * 5] - 0.5) * 0.11;
+      const rise = height * Math.exp(-((px - crown) ** 2) / (0.04 + rnd[3 + i * 5] * 0.04));
+      const ry = 0.10 + rise * (0.43 + rnd[4 + i * 5] * 0.32);
+      cells.push([px, 0.70 - rise * 0.54, 0.097 + rnd[5 + i * 5] * 0.068, ry]);
+      if (i > 0 && i < 6 && rnd[6 + i * 5] > 0.17) {
+        cells.push([px - 0.027, 0.705 - rise * 0.91 - ry * 0.25, 0.051 + rnd[2 + i * 5] * 0.046, ry * 0.54]);
+      }
+    }
+    const alpha = new ImageData(cw, ch), highlight = new ImageData(cw, ch);
+    const density = new Float32Array(cw * ch);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const fx = x / (cw - 1), fy = y / (ch - 1);
+      const macro = cloudDetail(fx * 10, fy * 8, seed);
+      const edge = (macro - 0.5) * 0.30 + (cloudDetail(fx * 28, fy * 21, seed + 1) - 0.5) * 0.15
+        + (cloudDetail(fx * 76, fy * 53, seed + 2) - 0.5) * 0.055;
+      let d = 0;
+      for (const [px, py, rx, ry] of cells) {
+        const f = 1 - ((fx - px + edge * 0.034) / rx) ** 2 - ((fy - py + edge * 0.029) / ry) ** 2;
+        d = d + Math.max(0, f) * (1 - 0.77 * d);
+      }
+      const base = 0.79 + (cloudDetail(fx * 9, 0.63, seed + 4) - 0.5) * 0.043;
+      const bottom = 1 - smoothRange(base - 0.045, base + 0.07, fy);
+      const margin = smoothRange(0, 0.08, fx) * (1 - smoothRange(0.92, 1, fx)) * smoothRange(0, 0.12, fy);
+      density[y * cw + x] = clamp01(d + edge - 0.11) * bottom * margin;
+    }
+    const sample = (x, y) => density[Math.max(0, Math.min(ch - 1, y)) * cw + Math.max(0, Math.min(cw - 1, x))];
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const d = sample(x, y), fy = y / ch;
+      const opacity = 1 - Math.exp(-6.1 * d);
+      // Licht dringt eher durch dünne Ränder als durch dichte Wolkenkerne.
+      const above = sample(x, y - 5) * 0.58 + sample(x, y - 13) * 0.42;
+      const lit = clamp01(0.92 - above * 0.45 - smoothRange(0.44, 0.82, fy) * 0.32
+        + (sample(x + 2, y + 3) - sample(x - 2, y - 3)) * 0.19);
+      const i = (y * cw + x) * 4;
+      alpha.data.set([255, 255, 255, Math.round(255 * opacity)], i);
+      highlight.data.set([255, 255, 255, Math.round(255 * lit)], i);
+    }
+    const toCanvas = (data) => {
+      const c = newCanvas(cw, ch);
+      c.getContext('2d').putImageData(data, 0, 0);
+      return c;
+    };
+    return { body: toCanvas(alpha), light: toCanvas(highlight) };
+  });
+}
+
+// Lichtfarbe und Dichte getrennt komponieren, damit die Wolke beim Einfärben
+// ihre Kontur und Deckkraft behält. Träger werden im Lichtschlüssel gecacht.
+function tintCloud(texture, shade, lit, layered = false) {
+  const { width, height } = texture.body;
+  const c = newCanvas(width, height);
+  const g = c.getContext('2d');
+  if (layered) {
+    g.fillStyle = rgb(lit);
+    g.fillRect(0, 0, width, height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(texture.light, 0, 0);
+    g.globalCompositeOperation = 'destination-over';
+    g.fillStyle = rgb(shade);
+    g.fillRect(0, 0, width, height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(texture.body, 0, 0);
+  } else {
+    g.drawImage(texture.body, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = rgb(shade);
+    g.fillRect(0, 0, width, height);
+    g.globalCompositeOperation = 'source-atop';
+    const light = newCanvas(width, height);
+    const lg = light.getContext('2d');
+    lg.drawImage(texture.light, 0, 0);
+    lg.globalCompositeOperation = 'source-in';
+    lg.fillStyle = rgb(lit);
+    lg.fillRect(0, 0, width, height);
+    g.drawImage(light, 0, 0);
+  }
+  g.globalCompositeOperation = 'source-over';
+  return c;
+}
+
 // ---------------------------------------------------------------------------------
 // Gebirge: zwei Ketten mit Schattenflanken und Schnee. Wird zwischengespeichert.
 // ---------------------------------------------------------------------------------
@@ -204,7 +309,7 @@ function paintMountains(g, ranges, L) {
     g.fill(range.body);
     g.save();
     g.clip(range.body);
-    g.fillStyle = rgb(L.snowColor, i === 0 ? 0.7 * (1 - L.gloom * 0.5) : 0.92 * (1 - L.gloom * 0.4));
+    g.fillStyle = rgb(L.snowColor, i === 0 ? 0.61 * (1 - L.gloom * 0.45) : 0.82 * (1 - L.gloom * 0.36));
     g.fill(range.snow);
     const dark = 0.34 - L.gloom * 0.18;
     const shade = g.createLinearGradient(0, range.top, 0, range.foot);
@@ -574,7 +679,7 @@ export class Scene {
     this.ridges.push(makeRidge(560, [[1.7, 1], [4.3, 0.5], [9.1, 0.25], [19, 0.12], [37, 0.05]], 0.04)); // hintere Kette
     this.clouds = makeCloudTextures();
     this.cloudTint = { key: '', map: new Map() };
-    this.scratch = newCanvas(CW, CH);
+    this.cloudAtlas = null; // erst anlegen, wenn tatsächlich Quellwolken gezeichnet werden
     // feines Korn, damit die Flächen nicht wie am Computer gezeichnet wirken
     const grain = newCanvas(128, 128);
     const gi = new ImageData(128, 128);
@@ -756,10 +861,10 @@ export class Scene {
     const clock = this.clock;
 
     // ---------- Himmel ----------
-    let zenith = mix([13, 25, 48], [45, 117, 160], day);
-    let middle = mix([33, 47, 77], [133, 190, 210], day);
-    let low = mix([66, 77, 106], [216, 232, 225], day);
-    low = mix(low, [255, 183, 120], dusk * 0.85);
+    let zenith = mix([12, 21, 40], [52, 119, 170], day);
+    let middle = mix([28, 42, 68], [114, 167, 203], day);
+    let low = mix([61, 72, 99], [211, 226, 232], day);
+    low = mix(low, [255, 183, 120], dusk * 0.66);
     middle = mix(middle, [199, 154, 170], dusk * 0.48);
     const greyHi = mix([44, 50, 66], [108, 118, 132], day);
     const greyLo = mix([66, 74, 94], [178, 186, 196], day);
@@ -777,7 +882,7 @@ export class Scene {
     const starAlpha = (1 - day) * clearSky * (1 - cover * 0.5);
     if (starAlpha > 0.05) {
       for (let i = 0; i < 110; i++) {
-        const tw = 0.55 + 0.45 * Math.sin(clock / (400 + R[i + 30] * 600) + i);
+        const tw = 0.84 + 0.16 * Math.sin(clock / (670 + R[i + 30] * 750) + i);
         const size = u * (0.06 + R[i + 150] * 0.16);
         ctx.fillStyle = `rgba(255,${240 + R[i] * 15},${220 + R[i + 60] * 35},${starAlpha * tw * (0.4 + R[i + 90] * 0.6)})`;
         ctx.beginPath();
@@ -791,7 +896,7 @@ export class Scene {
     if (moonAlpha > 0.03) {
       const x = w * 0.78;
       const y = horizon * 0.22;
-      const r = u * 4;
+      const r = u * 2.45;
       const glow = ctx.createRadialGradient(x, y, r, x, y, r * 6);
       glow.addColorStop(0, `rgba(200,214,255,${0.28 * moonAlpha})`);
       glow.addColorStop(1, 'rgba(200,214,255,0)');
@@ -822,113 +927,92 @@ export class Scene {
       const tint = mix([255, 150, 70], [255, 244, 214], clamp01(elev / 14));
       const halo = ctx.createRadialGradient(x, y, 0, x, y, u * 46);
       // hinter dichten Wolken bleibt nur ein schwacher heller Fleck, bei Niederschlag nichts
-      const diffuse = 0.1 * (1 - falling);
+      const diffuse = 0.08 * (1 - falling) * smoothRange(-8, 1, elev);
       halo.addColorStop(0, rgb(tint, 0.85 * power + diffuse));
       halo.addColorStop(0.12, rgb(tint, 0.42 * power + diffuse * 0.5));
       halo.addColorStop(0.45, rgb(tint, 0.12 * power));
       halo.addColorStop(1, rgb(tint, 0));
       ctx.fillStyle = halo;
       ctx.fillRect(x - u * 46, y - u * 46, u * 92, u * 92);
-      if (power > 0.25) {
-        const disc = ctx.createRadialGradient(x, y, 0, x, y, u * 4.2);
+      if (power > 0.08) {
+        const disc = ctx.createRadialGradient(x, y, 0, x, y, u * 2.8);
         disc.addColorStop(0, `rgba(255,255,250,${power})`);
         disc.addColorStop(0.8, rgb(tint, power));
         disc.addColorStop(1, rgb(tint, 0));
         ctx.fillStyle = disc;
         ctx.beginPath();
-        ctx.arc(x, y, u * 4.2, 0, Math.PI * 2);
+        ctx.arc(x, y, u * 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     // ---------- Wolken ----------
-    // Eingefärbte Wolkenbilder nur neu berechnen, wenn sich das Licht merklich ändert
-    const tintKey = `${Math.round(day * 24)}|${Math.round(gloom * 12)}|${Math.round(dusk * 6)}`;
+    // Wolken sind eine Illustration der Bewölkung, keine Vorhersage ihrer Position.
+    const tintKey = `${Math.round(day * 30)}|${Math.round(gloom * 16)}|${Math.round(dusk * 10)}`;
     if (this.cloudTint.key !== tintKey) this.cloudTint = { key: tintKey, map: new Map() };
-    const tinted = (level) => {
-      let tex = this.cloudTint.map.get(level);
-      if (tex) return tex;
-      let lit = mix([118, 128, 158], [255, 255, 255], day);
-      lit = mix(lit, [255, 206, 166], dusk * 0.6);
-      lit = mix(lit, mix([86, 94, 114], [156, 162, 172], day), gloom * 0.85);
-      let shade = mix([50, 58, 84], [138, 154, 182], day);
-      shade = mix(shade, mix([36, 42, 58], [70, 76, 90], day), gloom);
-      const paint = (target, src, color) => {
-        const g = target.getContext('2d');
-        g.globalCompositeOperation = 'copy';
-        g.drawImage(src, 0, 0);
-        g.globalCompositeOperation = 'source-in';
-        g.fillStyle = rgb(color);
-        g.fillRect(0, 0, CW, CH);
-        g.globalCompositeOperation = 'source-over';
-      };
-      tex = newCanvas(CW, CH);
-      paint(tex, this.clouds[level].body, shade); // Wolke in Schattenfarbe ...
-      paint(this.scratch, this.clouds[level].light, lit);
-      tex.getContext('2d').drawImage(this.scratch, 0, 0); // ... darüber die beleuchteten Stellen
-      this.cloudTint.map.set(level, tex);
+    let cloudLight = mix([117, 132, 157], [249, 250, 245], day);
+    cloudLight = mix(cloudLight, [245, 180, 141], dusk * day * (1 - gloom) * 0.48);
+    cloudLight = mix(cloudLight, mix([95, 106, 126], [193, 201, 208], day), gloom * 0.68);
+    const cloudShade = mix(mix([47, 58, 82], [128, 147, 169], day),
+      mix([42, 49, 64], [102, 117, 135], day), gloom * 0.79);
+    const tinted = (level, volume = false) => {
+      const key = volume ? 10 + level : level;
+      let tex = this.cloudTint.map.get(key);
+      if (!tex) {
+        tex = tintCloud(volume ? this.cloudAtlas[level] : this.clouds[level], cloudShade, cloudLight, volume);
+        this.cloudTint.map.set(key, tex);
+      }
       return tex;
     };
-    // ein Bedeckungsgrad = die volle Stufe darunter plus anteilig die Stufe darüber
-    const cloudField = (amount, alpha, tile, top, height, offset) => {
-      const paint = (level, a) => {
-        if (a <= 0.01) return;
-        ctx.globalAlpha = a;
+    const wrap = (x, size) => ((x % size) + size) % size;
+    const span = Math.max(w, u * 100);
+    const deck = smoothRange(0.43, 0.92, cover);
+    const veil = ctx.createLinearGradient(0, 0, 0, horizon + u * 6);
+    veil.addColorStop(0, rgb(greyHi, deck * (0.37 + falling * 0.25)));
+    veil.addColorStop(1, rgb(greyLo, deck * 0.28));
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, w, horizon + u * 6);
+
+    // Grosse, diffuse Muster für ausgedehnte Decken. Mustergrenzen bleiben
+    // ausserhalb desselben Ausschnitts; ferne und nahe Schicht driften verschieden.
+    const cloudSheet = (lo, hi, opacity, tile, top, height, offset) => {
+      if (opacity < 0.002) return;
+      const draw = (level, alpha, shift) => {
+        if (alpha < 0.002) return;
+        ctx.globalAlpha = alpha;
         const tex = tinted(level);
-        for (let x = -((((offset % tile) + tile) % tile)); x < w; x += tile) ctx.drawImage(tex, x, top, tile + 1, height);
+        for (let x = -wrap(offset + shift, tile); x < w; x += tile) {
+          ctx.drawImage(tex, x, top, tile + 0.5, height);
+        }
       };
-      if (amount <= CLOUD_LEVELS[0]) paint(0, (alpha * amount) / CLOUD_LEVELS[0]);
-      else {
-        let k = 0;
-        while (k < CLOUD_LEVELS.length - 2 && amount > CLOUD_LEVELS[k + 1]) k++;
-        paint(k, alpha);
-        paint(k + 1, alpha * clamp01((amount - CLOUD_LEVELS[k]) / (CLOUD_LEVELS[k + 1] - CLOUD_LEVELS[k])));
-      }
+      draw(lo, opacity, 0);
+      draw(hi, opacity * deck * 0.36, tile * 0.41);
       ctx.globalAlpha = 1;
     };
-    const span = Math.max(w, u * 100);
-    // ferne Wolken: kleiner, flacher, langsamer, etwas durchscheinend
-    cloudField(cover * lerp(0.7, 1, smoothRange(0.68, 0.92, cover)), 0.8, span * 1.25, horizon * 0.3, horizon * 0.66, this.drift * 0.0018 * u + span * 0.4);
-    if (cover > 0.55) {
-      // geschlossene Wolkendecke
-      const veil = ctx.createLinearGradient(0, 0, 0, horizon);
-      const a = ((cover - 0.55) / 0.45) * (0.62 + falling * 0.25);
-      veil.addColorStop(0, rgb(greyHi, a));
-      veil.addColorStop(1, rgb(greyLo, a * 0.7));
-      ctx.fillStyle = veil;
-      ctx.fillRect(0, 0, w, horizon + u * 4);
-    }
-    // nahe Wolken: gross und schneller
-    cloudField(cover, 1, span * 2.1, -horizon * 0.08, horizon * 0.84, this.drift * 0.0045 * u);
+    cloudSheet(1, 2, smoothRange(0.11, 0.79, cover) * 0.28, span * 3.4,
+      horizon * 0.23, horizon * 0.72, this.drift * 0.0007 * u + span * 0.8);
+    cloudSheet(3, 5, deck * (0.58 + falling * 0.16), span * 3.75,
+      -horizon * 0.28, horizon * 1.31, this.drift * 0.00135 * u + span * 0.24);
 
-    // Helle Quellwolken ergänzen das feinere Wolkenfeld bei aufgelockertem Himmel.
-    // Die Silhouette wird pro Lichtstufe einmal aufgebaut, dann nur verschoben.
-    const cumulusAlpha = smoothRange(0.07, 0.3, cover) * (1 - smoothRange(0.65, 0.86, cover)) * 0.78;
-    if (cumulusAlpha > 0.001) {
-      if (this.cumulusKey !== tintKey) {
-        this.cumulusKey = tintKey;
-        this.cumulus ??= newCanvas(256,128);
-        const cg = this.cumulus.getContext('2d');
-        cg.clearRect(0,0,256,128);
-        const light = mix(mix([115,134,159],[253,250,237],day),[255,208,164],dusk*0.4);
-        const shade = mix([57,76,104],[157,185,201],day);
-        const color = cg.createLinearGradient(0,24,0,112);
-        color.addColorStop(0,rgb(light)); color.addColorStop(1,rgb(shade));
-        cg.fillStyle = color; cg.beginPath();
-        cg.moveTo(28,105);
-        cg.bezierCurveTo(0,102,10,66,39,67);
-        cg.bezierCurveTo(31,35,61,26,83,46);
-        cg.bezierCurveTo(85,0,145,4,153,48);
-        cg.bezierCurveTo(174,29,202,46,202,68);
-        cg.bezierCurveTo(239,59,257,105,222,108);
-        cg.bezierCurveTo(160,116,81,116,28,105); cg.fill();
-      }
-      ctx.globalAlpha = cumulusAlpha;
-      for (let i=0;i<5;i++) {
-        const size = u * (21 + R[i+21] * 18);
-        const span = w + size * 2;
-        const x = ((R[i+40]*span + this.drift*u*0.002) % span) - size;
-        ctx.drawImage(this.cumulus,x,horizon*(0.12+R[i+70]*0.5),size,size*0.5);
+    // Fern kleine flachere Silhouetten, näher grössere aufgelockerte Quellwolken.
+    // Verdeckte Umbruchzone verhindert, dass Wolken am Bildschirmrand aufspringen.
+    const puff = smoothRange(0.055, 0.28, cover) * (1 - smoothRange(0.52, 0.92, cover));
+    if (puff > 0.003) {
+      this.cloudAtlas ??= makeCumulusAtlas();
+      const anchors = [[0.08,0.44,0.20],[0.44,0.47,0.16],[0.79,0.48,0.23],
+        [0.20,0.31,0.34],[0.67,0.29,0.31],[0.45,0.17,0.39],[-0.22,0.19,0.36],
+        [0.95,0.15,0.34],[0.30,0.08,0.51],[0.77,0.05,0.43]];
+      for (const [i, [x, y, size]] of anchors.entries()) {
+        const depth = smoothRange(0.15, 0.51, size);
+        const width = span * size, height = width * lerp(0.49, 0.76, R[290 + i]);
+        const period = w + span * 1.45;
+        const at = wrap(x * w + span * 0.73 + this.drift * u * lerp(0.00063, 0.00163, depth), period) - span * 0.73;
+        const gate = i < 5 ? smoothRange(0.06 + i * 0.024, 0.28 + i * 0.035, cover)
+          : smoothRange(0.21 + (i % 5) * 0.04, 0.49 + (i % 5) * 0.04, cover);
+        const opacity = puff * gate * lerp(0.58, 0.98, depth);
+        if (at + width <= 0 || at >= w || opacity < 0.003) continue;
+        ctx.globalAlpha = opacity;
+        ctx.drawImage(tinted(i, true), at, y * horizon - height * 0.43, width, height);
       }
       ctx.globalAlpha = 1;
     }
@@ -942,13 +1026,13 @@ export class Scene {
       const idx = Math.floor(elapsed / period);
       const since = elapsed - idx * period;
       if (since >= 0 && since < 460) {
-        flash = Math.sin(Math.PI * since / 460) * 0.65;
+        flash = Math.sin(Math.PI * since / 460) * 0.43;
         if (since < 240) {
           let x = w * (0.15 + R[(idx * 29) % 600] * 0.7);
           ctx.strokeStyle = 'rgba(245,248,255,0.95)';
           ctx.shadowColor = 'rgba(170,200,255,0.9)';
-          ctx.shadowBlur = u * 3;
-          ctx.lineWidth = Math.max(1.5, u * 0.55);
+          ctx.shadowBlur = u * 1.7;
+          ctx.lineWidth = Math.max(1, u * 0.4);
           ctx.lineJoin = 'round';
           ctx.beginPath();
           ctx.moveTo(x, horizon * 0.2);
@@ -998,7 +1082,7 @@ export class Scene {
     // Dunst und Niederschlagsschleier vor den Bergen
     const haze = ctx.createLinearGradient(0, horizon - u * 22, 0, horizon + u * 6);
     haze.addColorStop(0, rgb(low, 0));
-    haze.addColorStop(1, rgb(low, 0.18 + wetAmt * 0.6 + cover * 0.2));
+    haze.addColorStop(1, rgb(low, 0.15 + wetAmt * 0.46 + cover * 0.12));
     ctx.fillStyle = haze;
     ctx.fillRect(0, horizon - u * 22, w, u * 28);
 
@@ -1028,17 +1112,17 @@ export class Scene {
     ctx.drawImage(this.ground, 0, 0);
     // Symbolische Frost-/Eisreflexe im Vordergrund, keine bestätigte Strassenvereisung.
     if (s.ice > 0.02 || s.frost > 0.02) {
-      const alpha = Math.max(s.ice * 0.2, s.frost * 0.08);
+      const alpha = Math.max(s.ice * 0.12, s.frost * 0.05);
       const sheen = ctx.createLinearGradient(0, horizon, 0, h);
       sheen.addColorStop(0, 'rgba(190,225,250,0)');
       sheen.addColorStop(1, `rgba(190,225,250,${alpha})`);
       ctx.fillStyle = sheen;
       ctx.fillRect(0, horizon, w, h - horizon);
-      ctx.strokeStyle = `rgba(215,240,255,${Math.max(s.ice * 0.5,s.frost * 0.3)})`;
+      ctx.strokeStyle = `rgba(215,240,255,${Math.max(s.ice * 0.18,s.frost * 0.13)})`;
       ctx.lineWidth = Math.max(1, u * 0.2);
       for (let i = 0; i < 18; i++) {
         const x = R[i + 110] * w;
-        const y = horizon + (h - horizon) * (0.3 + R[i + 145] * 0.55);
+        const y = horizon + (h - horizon) * (0.39 + R[i + 145] * 0.42);
         ctx.beginPath();
         ctx.ellipse(x, y, u * (1 + R[i] * 4), u * 0.24, -0.08, 0, Math.PI * 1.5);
         ctx.stroke();
@@ -1160,10 +1244,10 @@ export class Scene {
       ctx.fillStyle = veil;
       ctx.fillRect(0, 0, w, h);
       // ungleichmässige, langsam ziehende Nebelschichten über dem ganzen Bild
-      ctx.globalAlpha = 0.3 * s.fog;
+      ctx.globalAlpha = 0.19 * s.fog;
       const tile = Math.max(w, u * 100) * 1.7;
       for (let x = -((this.drift * 0.0012 * u) % tile); x < w; x += tile) {
-        ctx.drawImage(tinted(3), x, horizon * 0.25, tile + 1, h - horizon * 0.1);
+        ctx.drawImage(tinted(3), x, horizon * 0.57, tile + 1, h - horizon * 0.42);
       }
       ctx.globalAlpha = 1;
       // die Sonne scheint als heller Fleck durch
@@ -1184,7 +1268,7 @@ export class Scene {
         ctx.translate(cx, horizon + u * (-6 + i * 4.5));
         ctx.scale(1, 0.14);
         const bank = ctx.createRadialGradient(0, 0, 0, 0, 0, bw / 2);
-        bank.addColorStop(0, rgb(fogColor, 0.6 * s.fog));
+        bank.addColorStop(0, rgb(fogColor, 0.38 * s.fog));
         bank.addColorStop(1, rgb(fogColor, 0));
         ctx.fillStyle = bank;
         ctx.beginPath();
@@ -1211,12 +1295,12 @@ export class Scene {
       const g = this.finish.getContext('2d');
       const vignette = g.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.35, w / 2, h * 0.45, Math.max(w, h) * 0.8);
       vignette.addColorStop(0, 'rgba(0,0,0,0)');
-      vignette.addColorStop(1, 'rgba(0,0,0,0.28)');
+      vignette.addColorStop(1, 'rgba(0,0,0,0.18)');
       g.fillStyle = vignette;
       g.fillRect(0, 0, w, h);
       // Abdunklung hinter dem Text: läuft nach allen Seiten weich aus, ohne Kante
       const scrim = g.createRadialGradient(w * 0.1, horizon * 0.3, 0, w * 0.1, horizon * 0.3, Math.max(w * 0.8, horizon * 0.62));
-      scrim.addColorStop(0, 'rgba(0,0,0,0.34)');
+      scrim.addColorStop(0, 'rgba(0,0,0,0.19)');
       scrim.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = scrim;
       g.fillRect(0, 0, w, h);
@@ -1459,6 +1543,9 @@ function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf, ico
     g.translate(right ? x - total * squeeze : x, y);
     g.scale(squeeze, 1);
     g.textAlign = 'center';
+    g.shadowColor = 'rgba(3,14,24,0.83)';
+    g.shadowBlur = u * 0.48;
+    g.shadowOffsetY = u * 0.27;
     let cx = 0;
     for (const p of parts) {
       g.fillText(p.t, cx + p.wd / 2, 0);
@@ -1475,8 +1562,8 @@ function paintText(g, w, u, pad, [place, time, temp, kind, rain, wind, conf, ico
   const wide = w / u > 115;
   // Ruhiger Verlauf statt Textschatten über dem gesamten Landschaftsbild.
   const panel = g.createLinearGradient(0,0,0,pad + u * 43);
-  panel.addColorStop(0,'rgba(8,25,39,0.74)');
-  panel.addColorStop(0.8,'rgba(8,25,39,0.4)');
+  panel.addColorStop(0,'rgba(8,25,39,0.56)');
+  panel.addColorStop(0.73,'rgba(8,25,39,0.26)');
   panel.addColorStop(1,'rgba(8,25,39,0)');
   g.fillStyle = panel; g.fillRect(0,0,w,pad + u * 43);
   g.fillStyle = '#d7e7ed';

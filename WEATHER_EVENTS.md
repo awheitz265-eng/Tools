@@ -1,5 +1,11 @@
 # Wetterereignisse – Stand 30.11.2026
 
+## Natürlichere Wetterszene
+
+Zehn eigenständig erzeugte Quellwolken erhalten unterschiedliche Konturen, eine dunklere Basis und durchscheinende Ränder. Grössere geschlossene Wolkendecken ziehen in getrennten Tiefenschichten; Nebel konzentriert sich stärker in der Landschaft. Sonne, Mond, Dunst, Frost und Blitzschein sind zurückhaltender gestaltet. Die festen Bergsilhouetten und die weichen Übergänge bleiben erhalten.
+
+Die Szene bleibt eine Illustration aus Bewölkung, Niederschlagsart, Tageslicht und Wind; sie zeigt keine reale Kamera, keine vorhergesagten einzelnen Wolken und keine exakte Topografie des Orts. Die Wolkengestaltung orientiert sich am [WMO-Wolkenatlas](https://cloudatlas.wmo.int/en/definition-cumulus-cu.html).
+
 ## Ruhigere Übergänge in der Animation
 
 Die Bergsilhouetten bleiben je Bildgrösse fest. Zwei vorbereitete Schattenseiten werden beim Wechsel des Lichts überblendet, statt um Mittag umzuschalten. Wolken und sichtbarer Niederschlag überblenden unabhängig von der Stundenbeschriftung; Vorhersagewerte, Warnhinweise und eingestelltes Abspieltempo bleiben unverändert.
