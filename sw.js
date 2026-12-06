@@ -1,5 +1,5 @@
 // Hält die App-Dateien für den Offline-Start bereit. Wetterdaten werden nie gecacht.
-const CACHE = 'wetter-v15';
+const CACHE = 'wetter-v16';
 const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/weather.js', 'js/icons.js', 'js/sources.js', 'js/ensemble.js', 'js/scene.js', 'js/verify.js', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (ev) => {

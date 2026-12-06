@@ -11,6 +11,10 @@ const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 
 const lerp = (a, b, f) => a + (b - a) * f;
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smoothRange = (from, to, x) => {
+  const t = clamp01((x - from) / (to - from));
+  return t * t * (3 - 2 * t);
+};
 const mix = (c1, c2, f) => c1.map((v, i) => Math.round(lerp(v, c2[i], f)));
 const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
@@ -141,68 +145,80 @@ function makeCloudTextures() {
 // ---------------------------------------------------------------------------------
 // Gebirge: zwei Ketten mit Schattenflanken und Schnee. Wird zwischengespeichert.
 // ---------------------------------------------------------------------------------
-function paintMountains(g, w, h, u, horizon, ridges, L) {
-  const range = (ridge, base, amp, rock, snowLine, snowAlpha) => {
+// Geometrie hängt nur von der Bildgrösse ab, nicht von Uhrzeit oder Wetter.
+function mountainPaths(w, h, u, horizon, ridges) {
+  function range(ridge, base, amp, snowLine) {
     const n = ridge.length - 1;
     const X = (i) => (w * i) / n;
     const Y = (i) => base - amp * ridge[i];
-    g.beginPath();
-    g.moveTo(0, h);
-    for (let i = 0; i <= n; i++) g.lineTo(X(i), Y(i));
-    g.lineTo(w, h);
-    g.closePath();
-    const body = g.createLinearGradient(0, base - amp, 0, base + u * 4);
-    body.addColorStop(0, rgb(rock));
-    body.addColorStop(1, rgb(mix(rock, L.low, 0.45))); // zum Tal hin im Dunst
-    g.fillStyle = body;
-    g.fill();
-    g.save();
-    g.clip();
-    // Schnee oberhalb der Schneegrenze, mit unregelmässigem Rand
-    g.fillStyle = rgb(L.snowColor, snowAlpha);
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.lineTo(w, 0);
-    for (let i = n; i >= 0; i -= 2) g.lineTo(X(i), snowLine + amp * 0.2 * (R[(i * 5 + 300) % 600] - 0.5));
-    g.closePath();
-    g.fill();
-    // Schattenflanken: von jedem ausgeprägten Gipfel fällt auf der sonnenabgewandten
-    // Seite eine Flanke schräg ins Tal ab und liegt im Schatten
-    const dir = L.sunLeft ? 1 : -1;
+    const body = new Path2D();
+    body.moveTo(0, h);
+    for (let i = 0; i <= n; i++) body.lineTo(X(i), Y(i));
+    body.lineTo(w, h);
+    body.closePath();
+    const snow = new Path2D();
+    snow.moveTo(0, 0);
+    snow.lineTo(w, 0);
+    for (let i = n; i >= 0; i -= 2) snow.lineTo(X(i), snowLine + amp * 0.2 * (R[(i * 5 + 300) % 600] - 0.5));
+    snow.closePath();
     const foot = base + u * 4;
-    const dark = 0.34 - L.gloom * 0.18;
-    for (let i = 6; i < n - 6; i++) {
-      let top = 0;
-      let low = 1;
-      for (let k = -12; k <= 12; k++) {
-        const v = ridge[Math.max(0, Math.min(n, i + k))];
-        if (Math.abs(k) <= 5) top = Math.max(top, v);
-        low = Math.min(low, v);
+    const slopes = [-1, 1].map((dir) => {
+      const path = new Path2D();
+      for (let i = 6; i < n - 6; i++) {
+        let top = 0;
+        let low = 1;
+        for (let k = -12; k <= 12; k++) {
+          const v = ridge[i + k < 0 ? 0 : i + k > n ? n : i + k];
+          if (Math.abs(k) <= 5) top = Math.max(top, v);
+          low = Math.min(low, v);
+        }
+        if (ridge[i] < top || ridge[i] - low < 0.1) continue;
+        let j = i;
+        while (j + dir > 0 && j + dir < n && ridge[j + dir] <= ridge[j] + 0.01 && Math.abs(j - i) < 45) j += dir;
+        if (Math.abs(j - i) < 4) continue;
+        path.moveTo(X(i), Y(i));
+        for (let k = i; k !== j + dir; k += dir) path.lineTo(X(k), Y(k));
+        path.lineTo(X(j) + dir * (foot - Y(j)) * 0.2, foot);
+        path.lineTo(X(i) + dir * (foot - Y(i)) * 0.5, foot);
+        path.closePath();
+        i += 5;
       }
-      if (ridge[i] < top || ridge[i] - low < 0.1) continue;
-      let j = i;
-      while (j + dir > 0 && j + dir < n && ridge[j + dir] <= ridge[j] + 0.01 && Math.abs(j - i) < 45) j += dir;
-      if (Math.abs(j - i) < 4) continue;
-      const fade = g.createLinearGradient(0, Y(i), 0, foot);
-      fade.addColorStop(0, `rgba(10,14,36,${dark})`);
-      fade.addColorStop(1, `rgba(10,14,36,${dark * 0.25})`);
-      g.fillStyle = fade;
-      g.beginPath();
-      g.moveTo(X(i), Y(i));
-      for (let k = i; k !== j + dir; k += dir) g.lineTo(X(k), Y(k));
-      g.lineTo(X(j) + dir * (foot - Y(j)) * 0.2, foot);
-      g.lineTo(X(i) + dir * (foot - Y(i)) * 0.5, foot);
-      g.closePath();
-      g.fill();
-      i += 5; // nächster Gipfel frühestens ein Stück weiter
+      return path;
+    });
+    return { body, snow, slopes, top: base - amp, foot };
+  }
+  return [
+    range(ridges[3], horizon + u, u * 17, horizon - u * 6.5),
+    range(ridges[0], horizon + u * 2, u * 21, horizon - u * 8.5),
+  ];
+}
+
+function paintMountains(g, ranges, L) {
+  const stone = mix([49, 56, 81], [84, 98, 124], L.day);
+  for (const [i, range] of ranges.entries()) {
+    const rock = mix(stone, L.low, i === 0 ? 0.62 + L.gloom * 0.2 : 0.36 + L.gloom * 0.3);
+    const body = g.createLinearGradient(0, range.top, 0, range.foot);
+    body.addColorStop(0, rgb(rock));
+    body.addColorStop(1, rgb(mix(rock, L.low, 0.45)));
+    g.fillStyle = body;
+    g.fill(range.body);
+    g.save();
+    g.clip(range.body);
+    g.fillStyle = rgb(L.snowColor, i === 0 ? 0.7 * (1 - L.gloom * 0.5) : 0.92 * (1 - L.gloom * 0.4));
+    g.fill(range.snow);
+    const dark = 0.34 - L.gloom * 0.18;
+    const shade = g.createLinearGradient(0, range.top, 0, range.foot);
+    shade.addColorStop(0, rgb([10, 14, 36], dark));
+    shade.addColorStop(1, rgb([10, 14, 36], dark * 0.25));
+    g.fillStyle = shade;
+    // Beide Reliefseiten bleiben gleich; nur das Licht wandert.
+    for (const [j, weight] of [1 - L.sunLeft, L.sunLeft].entries()) {
+      if (weight <= 0) continue;
+      g.globalAlpha = weight;
+      g.fill(range.slopes[j], 'evenodd');
     }
     g.restore();
-  };
-  const stone = mix(mix(mix([84, 98, 124], [40, 56, 96], 0.55), [0, 0, 0], 0.25), [84, 98, 124], L.day); // nachts bläulich
-  // hintere Kette: höher im Dunst, heller
-  range(ridges[3], horizon + u * 1, u * 17, mix(stone, L.low, 0.62 + L.gloom * 0.2), horizon - u * 6.5, 0.7 * (1 - L.gloom * 0.5));
-  // Hauptkette
-  range(ridges[0], horizon + u * 2, u * 21, mix(stone, L.low, 0.36 + L.gloom * 0.3), horizon - u * 8.5, 0.92 * (1 - L.gloom * 0.4));
+  }
 }
 
 // ---------------------------------------------------------------------------------
@@ -721,14 +737,10 @@ export class Scene {
     }
     this.frameDt = null;
     Object.assign(s, { cover: this.vis.cover, rain: this.vis.rain, snow: this.vis.snow, fog: this.vis.fog, thunder: this.vis.thunder, hail: this.vis.hail, ice: this.vis.ice, frost: this.vis.frost });
-    // Kurze markante Ereignisse bleiben während ihrer beschrifteten Stunde sichtbar.
-    const currentVisual = visualState(s.hour);
-    for (const key of ['rain', 'snow', 'hail', 'ice', 'frost']) {
-      s[key] = currentVisual[key] > 0 ? Math.max(s[key], currentVisual[key] * 0.6) : 0;
-    }
-    s.thunder = currentVisual.thunder ? Math.max(s.thunder, 0.6) : 0;
+    // Die Stundenmarke bleibt exakt. Die Illustration übernimmt dagegen nur
+    // geglättete Werte; sonst springt z. B. beim Regenbeginn die Wolkendecke.
     const day = this.vis.day;
-    const cover = Math.max(s.cover, currentVisual.rain || currentVisual.snow || currentVisual.thunder || currentVisual.hail ? 0.96 : 0);
+    const cover = s.cover;
     // Horizont so, dass zwischen ihm und der Zeitleiste Platz für Wald und Dorf bleibt
     const horizon = Math.max(h * 0.45, h - u * 62);
 
@@ -876,7 +888,7 @@ export class Scene {
     };
     const span = Math.max(w, u * 100);
     // ferne Wolken: kleiner, flacher, langsamer, etwas durchscheinend
-    cloudField(cover > 0.8 ? cover : cover * 0.7, 0.8, span * 1.25, horizon * 0.3, horizon * 0.66, this.drift * 0.0018 * u + span * 0.4);
+    cloudField(cover * lerp(0.7, 1, smoothRange(0.68, 0.92, cover)), 0.8, span * 1.25, horizon * 0.3, horizon * 0.66, this.drift * 0.0018 * u + span * 0.4);
     if (cover > 0.55) {
       // geschlossene Wolkendecke
       const veil = ctx.createLinearGradient(0, 0, 0, horizon);
@@ -891,7 +903,8 @@ export class Scene {
 
     // Helle Quellwolken ergänzen das feinere Wolkenfeld bei aufgelockertem Himmel.
     // Die Silhouette wird pro Lichtstufe einmal aufgebaut, dann nur verschoben.
-    if (cover > 0.08 && cover < 0.85) {
+    const cumulusAlpha = smoothRange(0.07, 0.3, cover) * (1 - smoothRange(0.65, 0.86, cover)) * 0.78;
+    if (cumulusAlpha > 0.001) {
       if (this.cumulusKey !== tintKey) {
         this.cumulusKey = tintKey;
         this.cumulus ??= newCanvas(256,128);
@@ -910,7 +923,7 @@ export class Scene {
         cg.bezierCurveTo(239,59,257,105,222,108);
         cg.bezierCurveTo(160,116,81,116,28,105); cg.fill();
       }
-      ctx.globalAlpha = clamp01(cover * 2) * (1 - clamp01((cover - 0.65) / 0.2)) * 0.78;
+      ctx.globalAlpha = cumulusAlpha;
       for (let i=0;i<5;i++) {
         const size = u * (21 + R[i+21] * 18);
         const span = w + size * 2;
@@ -971,19 +984,16 @@ export class Scene {
       return base - amp * lerp(ridge[i], ridge[i + 1], pos - i);
     };
 
-    // Gebirge: nur neu zeichnen, wenn sich Licht oder Grösse merklich ändern
-    const sunLocal = ((s.ms / 3600e3 + place.lon / 15) % 24 + 24) % 24;
-    const sunLeft = elev > -4 && sunLocal < 12; // nachts kommt das Licht vom Mond rechts
-    const snowColor = mix(mix([156, 168, 202], [250, 252, 255], day), [255, 214, 190], dusk * 0.5);
-    const peakKey = `${w}x${h}|${Math.round(day * 28)}|${Math.round(gloom * 8)}|${Math.round(dusk * 5)}|${sunLeft}`;
-    if (this.peakKey !== peakKey) {
-      this.peakKey = peakKey;
-      this.peaks ??= newCanvas(1, 1);
-      this.peaks.width = w;
-      this.peaks.height = h;
-      paintMountains(this.peaks.getContext('2d'), w, h, u, horizon, this.ridges, { day, gloom, low, sunLeft, snowColor });
+    // Feste Bergpfade. Keine gestuften Lichtwerte und kein Seitenwechsel per Schalter.
+    const sizeKey = `${w}x${h}`;
+    if (this.mountainKey !== sizeKey) {
+      this.mountainKey = sizeKey;
+      this.mountains = mountainPaths(w, h, u, horizon, this.ridges);
     }
-    ctx.drawImage(this.peaks, 0, 0);
+    const sunLocal = ((s.ms / 3600e3 + place.lon / 15) % 24 + 24) % 24;
+    const sunLeft = day * (1 - smoothRange(10, 14, sunLocal));
+    const snowColor = mix(mix([156, 168, 202], [250, 252, 255], day), [255, 214, 190], dusk * 0.5);
+    paintMountains(ctx, this.mountains, { day, gloom, low, sunLeft, snowColor });
 
     // Dunst und Niederschlagsschleier vor den Bergen
     const haze = ctx.createLinearGradient(0, horizon - u * 22, 0, horizon + u * 6);
@@ -1055,12 +1065,13 @@ export class Scene {
 
     // ---------- Niederschlag in drei Tiefenebenen ----------
     const t = clock / 1000;
-    if (s.rain > 0.03) {
+    const rainOpacity = smoothRange(0.025, 0.18, s.rain);
+    if (rainOpacity > 0) {
       const power = 0.25 + clamp01(s.rain / 3) * 0.75;
       const tone = mix([150, 170, 205], [214, 228, 246], day);
       [[130, 1.8, 0.13, 0.2, 0.7], [80, 3.2, 0.19, 0.35, 1], [32, 5.6, 0.28, 0.48, 1.35]].forEach(
         ([count, len, width, alpha, speed], layer) => {
-          ctx.strokeStyle = rgb(tone, alpha);
+          ctx.strokeStyle = rgb(tone, alpha * rainOpacity);
           ctx.lineWidth = Math.max(1, u * width);
           ctx.beginPath();
           const n = Math.round(count * power);
@@ -1075,7 +1086,7 @@ export class Scene {
         },
       );
       // Spritzer am Boden
-      ctx.strokeStyle = rgb(tone, 0.45);
+      ctx.strokeStyle = rgb(tone, 0.45 * rainOpacity);
       ctx.lineWidth = Math.max(1, u * 0.22);
       for (let i = 0; i < Math.round(18 * power); i++) {
         const phase = (clock / 600 + R[i + 440]) % 1;
@@ -1095,10 +1106,11 @@ export class Scene {
       }
       ctx.globalAlpha = 1;
     }
-    if (s.snow > 0.03) {
+    const snowOpacity = smoothRange(0.025, 0.16, s.snow);
+    if (snowOpacity > 0) {
       const power = 0.3 + clamp01(s.snow / 2) * 0.7;
       [[125, 0.25, 0.45, 0.045], [75, 0.45, 0.7, 0.07], [26, 0.85, 0.85, 0.1]].forEach(([count, size, alpha, speed], layer) => {
-        ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+        ctx.fillStyle = `rgba(255,255,255,${alpha * snowOpacity})`;
         const n = Math.round(count * power);
         for (let i = 0; i < n; i++) {
           const k = (i * 7 + layer * 131) % 600;
@@ -1109,7 +1121,7 @@ export class Scene {
           ctx.arc(x, y, u * size * (0.7 + R[(k + 50) % 600] * 0.6), 0, Math.PI * 2);
           ctx.fill();
           if (layer === 2 && i % 3 === 0) {
-            ctx.strokeStyle = `rgba(243,251,255,${alpha * 0.75})`;
+            ctx.strokeStyle = `rgba(243,251,255,${alpha * snowOpacity * 0.75})`;
             ctx.lineWidth = Math.max(0.6,u*0.12);
             const r = u * size * 1.7;
             ctx.beginPath();

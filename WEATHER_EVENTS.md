@@ -1,5 +1,9 @@
 # Wetterereignisse – Stand 30.11.2026
 
+## Ruhigere Übergänge in der Animation
+
+Die Bergsilhouetten bleiben je Bildgrösse fest. Zwei vorbereitete Schattenseiten werden beim Wechsel des Lichts überblendet, statt um Mittag umzuschalten. Wolken und sichtbarer Niederschlag überblenden unabhängig von der Stundenbeschriftung; Vorhersagewerte, Warnhinweise und eingestelltes Abspieltempo bleiben unverändert.
+
 ## Grafische Überarbeitung – Version 30.11.2026-2
 
 Die symbolische Landschaft erhält einen Bach mit Reflexen, weichere Baumkonturen,
